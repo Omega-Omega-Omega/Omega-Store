@@ -1,0 +1,37 @@
+# LiveContainer in Omega Store
+
+LiveContainer is an independent project distributed under the [GNU Affero General Public License v3](https://github.com/LiveContainer/LiveContainer/blob/main/LICENSE). Its [source](https://github.com/LiveContainer/LiveContainer) and [setup instructions](https://livecontainer.github.io/docs/installation) are maintained by the LiveContainer project. Omega Store includes its own integration code. The Store package contains no LiveContainer executable or source.
+
+## Installation and boundaries
+
+**Get LiveContainer** fetches the standalone IPA only when requested. The [stable release page](https://github.com/LiveContainer/LiveContainer/releases/tag/3.8.0) marked that release outdated on December 14, 2026, so this integration uses the [official nightly channel](https://github.com/LiveContainer/LiveContainer/releases/tag/nightly). Nightly builds can change. Omega Store matches the exact release asset, file size and SHA-256 from GitHub, checks the app identifier and URL scheme, then asks before passing the file to its native installer. These checks establish consistency with the published asset, without independently auditing the app or guaranteeing compatibility.
+
+The standalone app occupies a separate native slot and needs its own refresh. The [upstream installation guide](https://livecontainer.github.io/docs/installation) names the original SideStore and AltStore. Upstream compatibility with this Omega fork is unconfirmed. Keep the Share extension if you want its share-sheet action on iOS 16 or later. Complete setup in LiveContainer using its own instructions. Opening the app or handing off a file does not verify that the guest installed or launched.
+
+The [upstream combined build](https://github.com/LiveContainer/LiveContainer/blob/5c4900e1f20d802c043646f55c93c66dcd131db0/.github/build_github.sh) hosts a specially prepared SideStore inside LiveContainer. It changes the host identifier, process and app groups. Omega Store keeps its own identity, pairing record and signing material separate. The [upstream app detection code](https://github.com/LiveContainer/LiveContainer/blob/5c4900e1f20d802c043646f55c93c66dcd131db0/LiveContainerSwiftUI/Utilities/LCUtils.m) recognizes specific AltStore and SideStore app groups. Automatic setup through those groups may be unavailable.
+
+Before downloading, Omega Store reminds you to check available native slots. [Free provisioning allows three active native apps](https://docs.sidestore.io/docs/faq), including apps installed through other tools. Omega Store cannot reliably enumerate them all. The reminder does not deactivate or remove anything.
+
+## Guest shortcuts
+
+In LiveContainer, hold a guest app, choose **Add to Home Screen**, then **Copy Launch URL** as described in [upstream’s shortcut guide](https://livecontainer.github.io/docs/guides/add-to-home-screen). In Omega Store’s LiveContainer screen choose **Add Guest Shortcut**, name it and paste the link. Tap the saved shortcut to launch the guest. Use the info button or swipe to edit or remove it. Removing a shortcut leaves the guest installation untouched.
+
+Omega Store reads only the pasted link and accepts only a LiveContainer guest launch with a bundle folder and optional data folder. It rejects duplicate targets and names, installation links, nested URLs, extra actions and invalid paths. Saved shortcuts are local to Omega Store, excluded from device backup and checked again on load. Pull down to refresh the list and LiveContainer’s availability. A saved link can stop working if you move or remove its guest.
+
+## Sending a guest app
+
+- **Import IPA from Files** checks a private copy locally and opens the iOS share sheet. Choose LiveContainer, or save to Files and import from LiveContainer. The [upstream Share extension](https://github.com/LiveContainer/LiveContainer/blob/5c4900e1f20d802c043646f55c93c66dcd131db0/ShareExtension/ShareExtensionViewModel.swift) manages file access. Successful shares stay in temporary storage for the receiving app to read. Cleanup removes older copies during the next import after 24 hours.
+- **Import Public IPA Link** accepts a direct public HTTPS address ending in .ipa. Links with account credentials, queries or fragments are rejected. After inspecting the download, you can send the public link through [LiveContainer’s install URL handler](https://github.com/LiveContainer/LiveContainer/blob/5c4900e1f20d802c043646f55c93c66dcd131db0/LiveContainerSwiftUI/Views/AppList/LCAppListView.swift). The recipient downloads its own copy. Choose **Share Checked Copy** to send the exact file already checked. Never enter a private link or a token.
+- Repository imports compare the downloaded app identifier and the supplied SHA-256 when available. They share the checked file through iOS and keep the source URL private. LiveContainer manages guest permissions and installation separately from Omega Store’s native signing process.
+
+Use only apps you trust. Guest apps can share access to LiveContainer data. The compatibility check reads archive metadata without executing app code. It flags Omega LocSim, Omega Store, known system utilities, app extensions, VPNs, watch apps and selected background features for native installation. Unknown apps can still be incompatible. Apps requiring device-level services, native notifications, credential isolation or background execution should stay on the native path. This integration does not configure JIT, transfer account credentials or signing keys, or alter iOS security settings.
+
+## Verification
+
+Run these from the Omega Store checkout after resolving the project’s dependencies. The tests compile the actual SideSign archive reader in isolation and typecheck the iOS UI. No account or device is needed.
+
+~~~sh
+OMEGA_DERIVED_DATA="$PWD/build/OmegaDerivedData" ./scripts/omega/live-test.sh
+~~~
+
+Append a GitHub nightly release JSON file and the corresponding standalone IPA to verify a downloaded pair, or append the optional flag `--official-download` to exercise the public download. The test uses a temporary directory and never installs the app.

@@ -1,0 +1,7 @@
+# Pairing source notices
+
+Omega LocSim's on-device pairing feature in `StikDebug/Features/Pairing` adapts the Swift integration in [Ayan4k/StikDebug](https://github.com/Ayan4k/StikDebug/releases/tag/latest), commit `ca62b5860786f666b3e5b45c781ae408249c58cd`, from `stikpair-into-stikdebug.patch`. The patch identifies [StikPair by StephenDev0](https://github.com/StikDebug/StikPair) as its source. The feature uses the existing [idevice](https://github.com/jkcoxson/idevice) library already bundled with StikDebug.
+
+StikPair carries a **MIT Non-Commercial** license, copyright 2026 StephenDev0. Its complete notice is preserved in [StikPair-LICENSE.txt](StikPair-LICENSE.txt) and bundled with the app. This feature is prepared for the requested personal, non-commercial local build. No public release or source push of this integration has been performed. The existing StikDebug AGPL-3.0 notice remains in [LICENSE](LICENSE); that notice does not override the separate StikPair terms. Public redistribution of the combined work requires resolving the differing license terms first.
+
+The imported code was reviewed and modified for explicit start/install actions, cancellable authorization, stale-result fencing, pairing timeouts, private output storage, safe file replacement, and Omega naming. These changes do not establish successful physical-device pairing. The Mac tests use fake pairing transport, synthetic records, and loopback sockets only.

@@ -1,0 +1,265 @@
+//
+//  ThemePickerView.swift
+//  SideStore
+//
+//  Created by Magesh K on 9/8/26.
+//  Copyright © 2026 SideStore. All rights reserved.
+//
+
+import SwiftUI
+
+private extension Color {
+    static let settingsRowBackground = Color(uiColor: .secondarySystemGroupedBackground)
+    static let settingsDivider = Color(uiColor: .separator)
+}
+
+struct ThemePickerView: View {
+    @ObservedObject private var themeManager = ThemeManager.shared
+    @State private var selectedColor: Color = Color(uiColor: ThemeManager.shared.primaryColor)
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                // Section 1: LIVE INTERFACE PREVIEW
+                previewSection
+
+                // Section 2: FULL SPECTRUM COLOR WHEEL & SELECTION
+                #if !os(tvOS)
+                colorWheelSection
+                #endif
+
+                // Section 3: PRESET THEME PALETTES
+                presetsSection
+
+                // Section 4: PRECISE COLOR METRICS
+                metricsSection
+
+                // Section 5: RESET BUTTON
+                resetButtonSection
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 32)
+        }
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .navigationTitle("Theme Manager")
+        #if !os(tvOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .onAppear {
+            selectedColor = Color(uiColor: themeManager.primaryColor)
+        }
+    }
+
+    private var previewSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("LIVE INTERFACE PREVIEW")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 16)
+            
+            VStack(spacing: 16) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Omega Store")
+                            .font(.headline)
+                            .foregroundColor(.primary)
+                        Text("v0.6.0 • Installed")
+                            .font(.footnote.weight(.medium))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    
+                    // Mock Pill Button
+                    Text("7 DAYS")
+                        .font(.footnote.weight(.bold))
+                        .foregroundColor(.primary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(selectedColor)
+                        .cornerRadius(16)
+                }
+                
+                // Mock Progress Bar
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(Color(uiColor: .tertiarySystemFill))
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(selectedColor)
+                            .frame(width: geo.size.width * 0.7)
+                    }
+                }
+                .frame(height: 6)
+                
+                HStack {
+                    Text("Active Theme Accent")
+                        .font(.footnote.weight(.medium))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Circle()
+                        .fill(selectedColor)
+                        .frame(width: 14, height: 14)
+                }
+            }
+            .padding(16)
+            .background(Color.settingsRowBackground)
+            .cornerRadius(14)
+        }
+    }
+
+    #if !os(tvOS)
+    private var colorWheelSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("COLOR SELECTION & WHEEL")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 16)
+
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Full Spectrum Color Wheel")
+                        .font(.headline)
+                        .foregroundColor(.primary)
+                    Spacer()
+                    ColorPicker("", selection: $selectedColor, supportsOpacity: false)
+                        .labelsHidden()
+                        .onChange(of: selectedColor) { newColor in
+                            let uiColor = UIColor(newColor)
+                            themeManager.primaryColor = uiColor
+                        }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .background(Color.settingsRowBackground)
+            .cornerRadius(14)
+        }
+    }
+    #endif
+
+    private var presetsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("PRESET THEMES")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 16)
+
+            VStack(spacing: 0) {
+                let presets = ThemePreset.presets
+                ForEach(0..<presets.count, id: \.self) { index in
+                    let preset = presets[index]
+                    presetRow(preset: preset, isLast: index == presets.count - 1)
+                }
+            }
+            .background(Color.settingsRowBackground)
+            .cornerRadius(14)
+        }
+    }
+
+    private func presetRow(preset: ThemePreset, isLast: Bool) -> some View {
+        VStack(spacing: 0) {
+            SwiftUI.Button(action: {
+                let uiColor = preset.color
+                selectedColor = Color(uiColor: uiColor)
+                themeManager.primaryColor = uiColor
+            }) {
+                HStack {
+                    Circle()
+                        .fill(Color(uiColor: preset.color))
+                        .frame(width: 24, height: 24)
+                        .overlay(
+                            Circle()
+                                .stroke(Color(uiColor: .tertiarySystemFill), lineWidth: 1)
+                        )
+
+                    Text(preset.name)
+                        .font(.callout.weight(.semibold))
+                        .foregroundColor(.primary)
+                        .padding(.leading, 8)
+
+                    Spacer()
+
+                    Text(preset.hex)
+                        .font(.system(size: 14, design: .monospaced))
+                        .foregroundColor(.secondary)
+
+                    if isPresetSelected(preset) {
+                        Image(systemName: "checkmark")
+                            .font(.footnote.weight(.bold))
+                            .foregroundColor(selectedColor)
+                            .padding(.leading, 8)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+
+            if !isLast {
+                Rectangle()
+                    .fill(Color.settingsDivider)
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private var metricsSection: some View {
+        let uiColor = UIColor(selectedColor)
+        let rgb = uiColor.rgbComponents
+        let hsl = uiColor.hslComponents
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("PRECISE COLOR METRICS")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 16)
+
+            VStack(spacing: 0) {
+                metricRow(label: "HEX Code", value: uiColor.hexString)
+                Rectangle().fill(Color.settingsDivider).frame(height: 0.5).padding(.horizontal, 16)
+                metricRow(label: "RGB Format", value: "R: \(rgb.r)  G: \(rgb.g)  B: \(rgb.b)")
+                Rectangle().fill(Color.settingsDivider).frame(height: 0.5).padding(.horizontal, 16)
+                metricRow(label: "HSL Format", value: "H: \(hsl.h)°  S: \(hsl.s)%  L: \(hsl.l)%")
+            }
+            .background(Color.settingsRowBackground)
+            .cornerRadius(14)
+        }
+    }
+
+    private var resetButtonSection: some View {
+        SwiftUI.Button(action: {
+            themeManager.resetToDefault()
+            selectedColor = Color(uiColor: themeManager.primaryColor)
+        }) {
+            HStack {
+                Spacer()
+                Text("Reset to Omega Store Classic")
+                    .font(.callout.weight(.semibold))
+                    .foregroundColor(.red)
+                Spacer()
+            }
+            .padding(.vertical, 14)
+            .background(Color.settingsRowBackground)
+            .cornerRadius(14)
+        }
+    }
+
+    private func isPresetSelected(_ preset: ThemePreset) -> Bool {
+        return themeManager.primaryColor.hexString.uppercased() == preset.hex.uppercased()
+    }
+
+    private func metricRow(label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.subheadline.weight(.medium))
+                .foregroundColor(.primary)
+            Spacer()
+            Text(value)
+                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .foregroundColor(.primary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+}

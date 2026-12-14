@@ -1,0 +1,164 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.00000,0.59216,1.00000,1.00000",
+          "extended-srgb:0.00000,0.27451,0.80000,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.00000,0.59216,1.00000,1.00000",
+          "extended-srgb:0.00000,0.27451,0.80000,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Glass drafting tools",
+      "layers": [
+        {
+          "name": "Diagonal up",
+          "image-name": "Diagonal-up.svg",
+          "fill-specializations": [
+            {
+              "value": {
+                "linear-gradient": [
+                  "extended-srgb:0.96078,0.98824,1.00000,1.00000",
+                  "extended-srgb:0.82353,0.94510,1.00000,1.00000"
+                ]
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "extended-srgb:0.30196,0.91765,1.00000,1.00000",
+                  "extended-srgb:0.07843,0.49412,1.00000,1.00000"
+                ]
+              }
+            }
+          ],
+          "opacity": 0.85,
+          "glass": true
+        },
+        {
+          "name": "Diagonal down",
+          "image-name": "Diagonal-down.svg",
+          "fill-specializations": [
+            {
+              "value": {
+                "linear-gradient": [
+                  "extended-srgb:0.96078,0.98824,1.00000,1.00000",
+                  "extended-srgb:0.82353,0.94510,1.00000,1.00000"
+                ]
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "extended-srgb:0.30196,0.91765,1.00000,1.00000",
+                  "extended-srgb:0.07843,0.49412,1.00000,1.00000"
+                ]
+              }
+            }
+          ],
+          "opacity": 0.86,
+          "glass": true
+        },
+        {
+          "name": "Crosspiece",
+          "image-name": "Crosspiece.svg",
+          "fill-specializations": [
+            {
+              "value": {
+                "linear-gradient": [
+                  "extended-srgb:0.96078,0.98824,1.00000,1.00000",
+                  "extended-srgb:0.82353,0.94510,1.00000,1.00000"
+                ]
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "extended-srgb:0.30196,0.91765,1.00000,1.00000",
+                  "extended-srgb:0.07843,0.49412,1.00000,1.00000"
+                ]
+              }
+            }
+          ],
+          "opacity": 0.85,
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.69
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.08
+      },
+      "refractivity": {
+        "enabled": true,
+        "depth": 0.12,
+        "strength": 0.16
+      }
+    },
+    {
+      "name": "Store sheet",
+      "layers": [
+        {
+          "name": "Azure",
+          "image-name": "Azure.svg",
+          "fill-specializations": [
+            {
+              "value": {
+                "linear-gradient": [
+                  "extended-srgb:0.00000,0.73725,1.00000,1.00000",
+                  "extended-srgb:0.00000,0.33333,0.93333,1.00000"
+                ]
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "extended-srgb:0.09804,0.15294,0.20784,1.00000",
+                  "extended-srgb:0.02353,0.06275,0.09020,1.00000"
+                ]
+              }
+            }
+          ],
+          "opacity": 1,
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.12
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.015
+      },
+      "refractivity": {
+        "enabled": false,
+        "depth": 0.12,
+        "strength": 0.16
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}

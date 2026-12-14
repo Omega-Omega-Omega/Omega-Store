@@ -1,0 +1,20 @@
+// !$*UTF8*$!
+{
+archiveVersion = 1;
+classes = {};
+objectVersion = 56;
+objects = {
+  111111111111111111111111 = { isa = PBXProject; buildConfigurationList = 222222222222222222222222; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; mainGroup = 333333333333333333333333; projectDirPath = ""; projectRoot = ""; targets = (444444444444444444444444,); };
+  222222222222222222222222 = { isa = XCConfigurationList; buildConfigurations = (555555555555555555555555,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  333333333333333333333333 = { isa = PBXGroup; children = (666666666666666666666666,777777777777777777777777,); sourceTree = "<group>"; };
+  444444444444444444444444 = { isa = PBXNativeTarget; buildConfigurationList = 888888888888888888888888; buildPhases = (999999999999999999999999,); buildRules = (); dependencies = (); name = OmegaCheck; productName = OmegaCheck; productReference = 777777777777777777777777; productType = "com.apple.product-type.bundle.ui-testing"; };
+  555555555555555555555555 = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; }; name = Debug; };
+  666666666666666666666666 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Check.swift; sourceTree = "<group>"; };
+  777777777777777777777777 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = OmegaCheck.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+  888888888888888888888888 = { isa = XCConfigurationList; buildConfigurations = (AAAAAAAAAAAAAAAAAAAAAAAA,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  999999999999999999999999 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BBBBBBBBBBBBBBBBBBBBBBBB,); runOnlyForDeploymentPostprocessing = 0; };
+  AAAAAAAAAAAAAAAAAAAAAAAA = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.omega.uicheck; PRODUCT_NAME = OmegaCheck; GENERATE_INFOPLIST_FILE = YES; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+  BBBBBBBBBBBBBBBBBBBBBBBB = { isa = PBXBuildFile; fileRef = 666666666666666666666666; };
+};
+rootObject = 111111111111111111111111;
+}
