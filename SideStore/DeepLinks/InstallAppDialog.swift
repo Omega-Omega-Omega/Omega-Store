@@ -50,7 +50,14 @@ public enum InstallAppDialog {
                 preferredStyle: .actionSheet
             )
             if let popover = alertController.popoverPresentationController {
-                popover.barButtonItem = barButtonItem
+                if let barButtonItem {
+                    popover.barButtonItem = barButtonItem
+                } else {
+                    popover.sourceView = presentingVC.view
+                    popover.sourceRect = CGRect(x: presentingVC.view.bounds.midX,
+                                                y: presentingVC.view.bounds.midY, width: 1, height: 1)
+                    popover.permittedArrowDirections = []
+                }
             }
             alertController.addAction(UIAlertAction(title: NSLocalizedString("Choose from Files", comment: ""), style: .default) { _ in
                 onChooseFiles()
@@ -130,28 +137,24 @@ public enum InstallAppDialog {
         onConfirm: @escaping () -> Void,
         onCancel: @escaping () -> Void = {}
     ) {
-        let message: String
-        if ipaURL.isFileURL {
-            let appName = ipaURL.deletingPathExtension().lastPathComponent
-            message = String(format: NSLocalizedString("Do you want to continue? This will install \"%@\".", comment: ""), appName)
-        } else {
-            message = String(format: NSLocalizedString("Do you want to continue? This will download and install from:\n%@", comment: ""), ipaURL.absoluteString)
+        guard let presenter = presentingViewController ?? UIApplication.shared.topViewController() else {
+            onCancel()
+            return
         }
-        
-        self.presentConfirmation(
-            message: message,
-            alwaysConfirm: alwaysConfirm,
-            from: presentingViewController,
-            onConfirm: {
-                guard let presenter = presentingViewController ?? UIApplication.shared.topViewController() else { onCancel(); return }
-                OmegaLiveContainer.choose(for: ipaURL, from: presenter, onCancel: onCancel) {
-                    OmegaSigningView.prepare(from: presenter, cancel: onCancel, then: onConfirm)
-                }
-            },
-            onCancel: onCancel
-        )
+        let install = { OmegaSigningView.prepare(from: presenter, cancel: onCancel, then: onConfirm) }
+        if OmegaLiveContainer.offersGuest(for: ipaURL) {
+            // The destination sheet is the confirmation, including for external links.
+            // Neither route starts without the user selecting it.
+            OmegaLiveContainer.choose(for: ipaURL, from: presenter, onCancel: onCancel, native: install)
+        } else {
+            presentConfirmation(
+                message: "Install from \(ipaURL.absoluteString)?\n\n" + OmegaLiveContainer.nativeSummary(for: nil),
+                alwaysConfirm: alwaysConfirm,
+                from: presenter, onConfirm: install, onCancel: onCancel
+            )
+        }
     }
-    
+
     public static func present(
         storeApp: StoreApp,
         from presentingViewController: UIViewController? = nil,
@@ -168,20 +171,19 @@ public enum InstallAppDialog {
             NotificationCenter.default.post(name: .omegaOpenRenewal, object: nil)
             return
         }
-        let message = String(format: NSLocalizedString("Do you want to continue? This will install \"%@\".", comment: ""), storeApp.name)
-        self.presentConfirmation(
-            message: message,
-            from: presentingViewController,
-            onConfirm: {
-                guard let presenter = presentingViewController ?? UIApplication.shared.topViewController(),
-                      let version = storeApp.latestSupportedVersion else { onCancel(); return }
-                OmegaLiveContainer.choose(for: version.downloadURL, bundleID: storeApp.bundleIdentifier,
-                                          sha256: version.sha256, from: presenter, onCancel: onCancel) {
-                    OmegaSigningView.prepare(from: presenter, cancel: onCancel, then: onConfirm)
-                }
-            },
-            onCancel: onCancel
-        )
+        guard let presenter = presentingViewController ?? UIApplication.shared.topViewController(),
+              let version = storeApp.latestSupportedVersion else { onCancel(); return }
+        let install = { OmegaSigningView.prepare(from: presenter, cancel: onCancel, then: onConfirm) }
+        let identifier = storeApp.bundleIdentifier
+        if OmegaLiveContainer.offersGuest(for: version.downloadURL, bundleID: identifier) {
+            OmegaLiveContainer.choose(for: version.downloadURL, name: storeApp.name, bundleID: identifier,
+                                      sha256: version.sha256, from: presenter, onCancel: onCancel, native: install)
+        } else {
+            presentConfirmation(
+                message: "Install \(storeApp.name) on this device?\n\n" + OmegaLiveContainer.nativeSummary(for: identifier),
+                from: presenter, onConfirm: install, onCancel: onCancel
+            )
+        }
     }
 
     public static func present(

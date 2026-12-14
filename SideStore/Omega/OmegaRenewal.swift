@@ -14,6 +14,7 @@ final class OmegaRenewal: ObservableObject {
     static let alertsKey = "omega.renew.alerts"
     static let includeAppsKey = "omega.renew.includeApps"
     private static let lastAttemptKey = "omega.renew.attempt"
+    private static let attemptsKey = "omega.renew.attemptsByApp"
     private static let statusKey = "omega.renew.status"
 
     @Published private(set) var running = false
@@ -22,6 +23,8 @@ final class OmegaRenewal: ObservableObject {
     @Published private(set) var lastAttempt = UserDefaults.standard.object(forKey: lastAttemptKey) as? Date
     @Published private(set) var notifications = UNAuthorizationStatus.notDetermined
     private var scheduleGeneration = 0
+    private var alertWriter: Task<Void, Never>?
+    @Published private(set) var alertFailure: String?
     var pendingReview = false
 
     static func registerNotifications() {
@@ -31,7 +34,7 @@ final class OmegaRenewal: ObservableObject {
     }
 
     private func deadline(_ app: InstalledApp) -> Date {
-        min(app.expirationDate, app.appExtensions.map(\.expirationDate).min() ?? app.expirationDate)
+        OmegaRenewPolicy.deadline(app.expirationDate, extensions: app.appExtensions.map(\.expirationDate))
     }
 
     func load() async {
@@ -60,29 +63,54 @@ final class OmegaRenewal: ObservableObject {
     func schedule(for date: Date) async {
         scheduleGeneration += 1
         let ticket = scheduleGeneration
+        // A foreground event and a successful background renewal can overlap.
+        // Finish any in-flight add before replacing its identifiers, even on opt-out.
+        let previous = alertWriter
+        let task = Task { @MainActor in
+            await previous?.value
+            guard scheduleGeneration == ticket else { return }
+            await writeAlerts(for: date, ticket: ticket)
+        }
+        alertWriter = task
+        await task.value
+        if ticket == scheduleGeneration { alertWriter = nil }
+    }
+
+    private func writeAlerts(for date: Date, ticket: Int) async {
         let center = UNUserNotificationCenter.current()
         let permission = await center.notificationSettings().authorizationStatus
         guard scheduleGeneration == ticket else { return }
         expiry = date
         notifications = permission
-        let ids = ["72h", "24h", "6h", "0h"].map { AppManager.expirationWarningNotificationID + "." + $0 }
-        center.removePendingNotificationRequests(withIdentifiers: ids + ["background-refresh-reminder5"])
-        guard permission == .authorized, UserDefaults.standard.bool(forKey: Self.alertsKey) else { return }
+        alertFailure = nil
+        let prefix = AppManager.expirationWarningNotificationID + "."
+        let reminders = OmegaRenewPolicy.reminders(
+            expiry: date, now: Date(),
+            enabled: permission == .authorized && UserDefaults.standard.bool(forKey: Self.alertsKey)
+        )
+        // New requests replace old requests with matching IDs. Avoid briefly
+        // removing valid future notifications on every foreground transition.
+        let desired = Set(reminders.map(\.key))
+        let obsolete = OmegaRenewPolicy.alertKeys.filter { !desired.contains($0) }.map { prefix + $0 }
+        center.removePendingNotificationRequests(withIdentifiers: obsolete + ["background-refresh-reminder5"])
         let deadline = date.formatted(date: .abbreviated, time: .shortened)
-        for (index, lead) in OmegaRenewPolicy.alertOffsets.enumerated() {
+        for reminder in reminders {
             guard scheduleGeneration == ticket else { return }
-            let interval = date.timeIntervalSinceNow - lead
+            let interval = reminder.date.timeIntervalSinceNow
             guard interval > 0 else { continue }
             let content = UNMutableNotificationContent()
-            content.title = lead > 0 ? "Renew Omega Store" : "Omega Store may have expired"
-            content.body = lead > 0
-                ? "Your signature expires \(deadline). Connect your local VPN and tap Review Renewal."
-                : "If Omega Store won’t open, reinstall it with Omega Loader on your Mac using the same team."
+            content.title = reminder.atExpiration ? "Omega Store may have expired" : "Renew Omega Store"
+            content.body = reminder.atExpiration
+                ? "If Omega Store won’t open, reinstall it with Omega Loader on your Mac using the same team."
+                : "Your signature expires \(deadline). Connect your local VPN to renew."
             content.sound = .default
             content.categoryIdentifier = Self.category
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
-            do { try await center.add(UNNotificationRequest(identifier: ids[index], content: content, trigger: trigger)) }
-            catch { record("Couldn’t schedule an expiration alert. Check notification access.") }
+            do {
+                try await center.add(UNNotificationRequest(identifier: prefix + reminder.key, content: content, trigger: trigger))
+            } catch {
+                alertFailure = "Couldn’t schedule every alert. Check notification access and try again."
+            }
         }
     }
 
@@ -115,16 +143,23 @@ final class OmegaRenewal: ObservableObject {
         let now = Date()
         let includeApps = !manual && prefs.bool(forKey: Self.includeAppsKey)
         let candidates = includeApps ? InstalledApp.fetchAppsForRefreshingAll(in: db) : [store]
+        var attempts = prefs.dictionary(forKey: Self.attemptsKey) as? [String: Date] ?? [:]
         let targets = candidates.filter {
-            manual || OmegaRenewPolicy.due(expiry: deadline($0), now: now, previousAttempt: lastAttempt)
+            OmegaRenewPolicy.shouldRefresh($0.bundleIdentifier, expiry: deadline($0), now: now, attempts: attempts,
+                                           manual: manual, automated: prefs.isBackgroundRefreshEnabled, includeApps: includeApps)
         }
-        guard !targets.isEmpty, manual || prefs.isBackgroundRefreshEnabled else { return .noData }
+        // load() awaited notification settings. Another installation or refresh
+        // could have started since we last checked.
+        guard !targets.isEmpty, !AppManager.shared.isActivelyManagingAnyApp else { return .noData }
         guard AuthManager.shared.isAuthenticated, PairingFileManager.shared.hasPairingFile() else {
             record("Complete device pairing and sign in before renewing.")
             return .failed
         }
         lastAttempt = now
         prefs.set(now, forKey: Self.lastAttemptKey)
+        attempts = attempts.filter { now.timeIntervalSince($0.value) >= 0 && now.timeIntervalSince($0.value) < 3 * 3600 }
+        for target in targets { attempts[target.bundleIdentifier] = now }
+        prefs.set(attempts, forKey: Self.attemptsKey)
         let original = targets.map { ($0.bundleIdentifier, deadline($0)) }
         let group = RefreshGroup(dbContext: DatabaseManager.shared.persistentContainer.newBackgroundContext())
         let results: [String: Result<InstalledApp, Error>] = await withCheckedContinuation { continuation in
@@ -138,8 +173,14 @@ final class OmegaRenewal: ObservableObject {
                 failed = true
                 continue
             }
-            let updated = context.performAndWait {
-                min(item.expirationDate, item.appExtensions.map(\.expirationDate).min() ?? item.expirationDate)
+            let objectID = item.objectID
+            let renewed = context.performAndWait { () -> Date? in
+                guard let record = try? context.existingObject(with: objectID) as? InstalledApp else { return nil }
+                return OmegaRenewPolicy.deadline(record.expirationDate, extensions: record.appExtensions.map(\.expirationDate))
+            }
+            guard let updated = renewed else {
+                failed = true
+                continue
             }
             if updated > previous { advanced += 1 }
             if id == StoreApp.altstoreAppID { await schedule(for: updated) }
@@ -152,7 +193,8 @@ final class OmegaRenewal: ObservableObject {
             record("The expiration date didn’t advance. Try again later.")
             return .noData
         }
-        record(manual ? "Omega Store renewed." : "Renewed \(advanced) of \(targets.count) apps due soon.")
+        let onlyStore = original.count == 1 && original.first?.0 == StoreApp.altstoreAppID
+        record(onlyStore ? "Omega Store renewed." : "Renewed \(advanced) of \(targets.count) apps due soon.")
         return .newData
     }
 }

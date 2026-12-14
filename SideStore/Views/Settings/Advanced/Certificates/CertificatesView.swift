@@ -165,7 +165,7 @@ struct CertificatesView: View {
                 List {
                     ForEach(viewModel.failedImportsList, id: \.self) { failure in
                         Text(failure)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.system(.footnote, design: .monospaced))
                             .foregroundColor(.red)
                     }
                 }
@@ -363,7 +363,7 @@ private struct CreateCertificateSheetView: View {
     var presentingViewController: UIViewController?
     @Binding var isPresented: Bool
 
-    @State private var machineName: String = "SideStore - \(UIDevice.current.name)"
+    @State private var machineName: String = "Omega Store - \(UIDevice.current.name)"
     @State private var selectedCertificateType: CertificateType = .development
 
     private var isPaidWarningVisible: Bool {

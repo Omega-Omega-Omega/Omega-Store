@@ -9,13 +9,15 @@
 @preconcurrency import UIKit
 
 import SideSign
+import AnisetteKit
 
 final class AuthenticationViewController: UIViewController
 {
     var authenticationHandler: ((String, String, @escaping (Result<(ALTAccount, ALTAppleAPISession), Error>) -> Void) -> Void)?
     var completionHandler: (((ALTAccount, ALTAppleAPISession, String)?) -> Void)?
     
-    private weak var toastView: ToastView?
+    private let failureLabel = UILabel()
+    private var submitting = false
     
     @IBOutlet private var appleIDTextField: UITextField!
     @IBOutlet private var passwordTextField: UITextField!
@@ -31,21 +33,20 @@ final class AuthenticationViewController: UIViewController
     {
         super.viewDidLoad()
         
-        // fetch anisette servers asap when loading Auth Screen (if list is empty)
+        // Neither local verification nor Loader needs the remote server list.
         Task {
+            guard !UserDefaults.standard.bool(forKey: OmegaVerification.setting),
+                  !UserDefaults.standard.useOnDeviceAnisette else { return }
             if await AnisetteServersManager.shared.getActiveServerURLs().isEmpty {
                 let sourceURL = UserDefaults.standard.menuAnisetteList
                 do {
                     _ = try await AnisetteServersManager.shared.syncWithRemote(sourceURLString: sourceURL, forceRemote: true)
-                    debugLog("AuthenticationViewController: Server list refresh request completed for sourceURL: \(sourceURL)")
+                    debugLog("AuthenticationViewController: Server list refreshed.")
                 } catch {
-                    debugLog("AuthenticationViewController: Server list refresh request Failed for sourceURL: \(sourceURL) Error: \(error)")
+                    debugLog("AuthenticationViewController: Server list refresh failed.")
                 }
             }
         }
-        
-        self.signInButton.activityIndicatorView.style = .medium
-        self.signInButton.activityIndicatorView.color = .white
         
         for view in [self.appleIDBackgroundView!, self.passwordBackgroundView!, self.signInButton!]
         {
@@ -65,11 +66,20 @@ final class AuthenticationViewController: UIViewController
             field.textColor = .label
             field.tintColor = .systemBlue
         }
-        signInButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        signInButton.layer.cornerCurve = .continuous
-        signInButton.backgroundColor = .systemBlue
-        signInButton.setTitleColor(.white, for: .normal)
-        signInButton.setTitleColor(.secondaryLabel, for: .disabled)
+        appleIDTextField.accessibilityIdentifier = "omega.account"
+        passwordTextField.accessibilityIdentifier = "omega.password"
+        signInButton.accessibilityIdentifier = "omega.submit"
+        appleIDTextField.clearButtonMode = .whileEditing
+        appleIDBackgroundView.layer.cornerCurve = .continuous
+        passwordBackgroundView.layer.cornerCurve = .continuous
+        var button = UIButton.Configuration.filled()
+        button.title = NSLocalizedString("Sign In", comment: "")
+        button.buttonSize = .large
+        button.cornerStyle = .capsule
+        signInButton.layer.cornerRadius = 0
+        signInButton.clipsToBounds = false
+        signInButton.backgroundColor = .clear
+        signInButton.configuration = button
         // The native scroll view can reveal the focused field above the keyboard.
         for constraint in view.constraints where constraint.secondItem === scrollView && constraint.secondAttribute == .bottom {
             constraint.isActive = false
@@ -83,12 +93,31 @@ final class AuthenticationViewController: UIViewController
         badge.layer.cornerCurve = .continuous
         badge.isAccessibilityElement = false
         if let heading = contentStackView.arrangedSubviews.first as? UIStackView {
+            heading.alignment = .center
+            for case let label as UILabel in heading.arrangedSubviews {
+                label.textAlignment = .center
+            }
+            (heading.arrangedSubviews.first as? UILabel)?.accessibilityTraits.insert(.header)
             heading.insertArrangedSubview(badge, at: 0)
             badge.widthAnchor.constraint(equalToConstant: 68).isActive = true
             badge.heightAnchor.constraint(equalToConstant: 68).isActive = true
             heading.setCustomSpacing(16, after: badge)
         }
         #endif
+
+        // Inline status moves with the form, even with the keyboard or large type.
+        failureLabel.accessibilityIdentifier = "omega.signInError"
+        failureLabel.numberOfLines = 0
+        failureLabel.font = .preferredFont(forTextStyle: .subheadline)
+        failureLabel.adjustsFontForContentSizeCategory = true
+        failureLabel.textColor = .label
+        failureLabel.isHidden = true
+        if let form = signInButton.superview as? UIStackView,
+           let index = form.arrangedSubviews.firstIndex(of: signInButton) {
+            form.insertArrangedSubview(failureLabel, at: index)
+        } else {
+            contentStackView.addArrangedSubview(failureLabel)
+        }
 
         self.appleIDTextField.autocapitalizationType = .none
         self.appleIDTextField.autocorrectionType = .no
@@ -106,6 +135,7 @@ final class AuthenticationViewController: UIViewController
         self.passwordTextField.smartDashesType = .no
         self.passwordTextField.smartInsertDeleteType = .no
         self.passwordTextField.textContentType = .password
+        self.passwordTextField.isSecureTextEntry = true
 
         #if os(tvOS)
         self.appleIDBackgroundView.backgroundColor = .clear
@@ -124,19 +154,20 @@ final class AuthenticationViewController: UIViewController
         self.appleIDTextField.delegate = self
         self.passwordTextField.delegate = self
 
-        NotificationCenter.default.addObserver(self, selector: #selector(AuthenticationViewController.textFieldDidChangeText(_:)), name: UITextField.textDidChangeNotification, object: self.appleIDTextField)
-        NotificationCenter.default.addObserver(self, selector: #selector(AuthenticationViewController.textFieldDidChangeText(_:)), name: UITextField.textDidChangeNotification, object: self.passwordTextField)
-        
-        self.update()
+        for field in [appleIDTextField!, passwordTextField!] {
+            field.addTarget(self, action: #selector(textFieldDidChangeText), for: .editingChanged)
+        }
+        update()
     }
-    
-    override func viewDidDisappear(_ animated: Bool)
-    {
-        super.viewDidDisappear(animated)
-        
-        self.signInButton.isIndicatingActivity = false
-        self.toastView?.dismiss()
+
+    #if DEBUG && targetEnvironment(simulator)
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if ProcessInfo.processInfo.arguments.contains("--omega-qa-signin-failure") {
+            showFailure(AnisetteKit.AnisetteError.adiError(code: -45063, description: "mock-response"))
+        }
     }
+    #endif
 
     override var keyCommands: [UIKeyCommand]? {
         return [
@@ -166,18 +197,30 @@ private extension AuthenticationViewController
 {
     func update()
     {
-        if let _ = self.validate()
-        {
-            self.signInButton.isEnabled = true
-            self.signInButton.backgroundColor = .systemBlue
-        }
-        else
-        {
-            self.signInButton.isEnabled = false
-            self.signInButton.backgroundColor = .tertiarySystemFill
-        }
+        appleIDTextField.isEnabled = !submitting
+        passwordTextField.isEnabled = !submitting
+        signInButton.isEnabled = !submitting && validate() != nil
+        // Closing a submitted form would leave the operation waiting for a response.
+        navigationItem.leftBarButtonItem?.isEnabled = !submitting
+        #if os(tvOS)
+        signInButton.isIndicatingActivity = submitting
+        #else
+        signInButton.configuration?.showsActivityIndicator = submitting
+        signInButton.configuration?.title = submitting ? NSLocalizedString("Signing In…", comment: "") : NSLocalizedString("Sign In", comment: "")
+        #endif
     }
-    
+
+    func showFailure(_ error: Error) {
+        let loader = UserDefaults.standard.bool(forKey: OmegaVerification.setting)
+        guard let text = OmegaAccountNotice.message(for: error, loader: loader) else { return }
+        failureLabel.text = text
+        failureLabel.isHidden = false
+        view.layoutIfNeeded()
+        let status = failureLabel.convert(failureLabel.bounds, to: scrollView)
+        scrollView.scrollRectToVisible(status.insetBy(dx: 0, dy: -12), animated: false)
+        UIAccessibility.post(notification: .layoutChanged, argument: failureLabel)
+    }
+
     func validate() -> (String, String)?
     {
         guard
@@ -193,67 +236,46 @@ private extension AuthenticationViewController
 {
     @IBAction func authenticate()
     {
-        guard let (emailAddress, password) = self.validate() else { return }
-        
-        self.appleIDTextField.resignFirstResponder()
-        self.passwordTextField.resignFirstResponder()
-        
-        self.signInButton.isIndicatingActivity = true
-        
-        self.authenticationHandler?(emailAddress, password) { (result) in
-            switch result
-            {
-            case .failure(DeveloperPortalError.userCancelled):
-                debugLog("AuthenticationViewController: Two-factor authentication cancelled by user.")
-                DispatchQueue.main.async {
-                    self.signInButton.isIndicatingActivity = false
-                }
+        guard !submitting, let authenticate = authenticationHandler,
+              let (emailAddress, password) = validate() else { return }
 
-            case .failure(DeveloperPortalError.accountRepairRequired):
-                debugLog("AuthenticationViewController: Account repair cancelled by user.")
-                DispatchQueue.main.async {
-                    self.signInButton.isIndicatingActivity = false
-                }
+        view.endEditing(true)
+        failureLabel.isHidden = true
+        submitting = true
+        update()
 
-            case .failure(let error as NSError):
-                debugLog("AuthenticationViewController: Authentication failed.")
-                DispatchQueue.main.async {
-                    let error = error.withLocalizedTitle(NSLocalizedString("Failed to Sign In", comment: ""))
-                    let toastView = ToastView(error: error)
-                    toastView.show(in: self)
-                    toastView.backgroundColor = .secondarySystemBackground
-                    toastView.textLabel.textColor = .label
-                    toastView.detailTextLabel.textColor = .secondaryLabel
-                    self.toastView = toastView
-                    
-                    self.signInButton.isIndicatingActivity = false
-                }
-                
-            case .success((let account, let session)):
-                DispatchQueue.main.async {
-                    UIView.performWithoutAnimation {
-                        let title = NSLocalizedString("Authenticated", comment: "")
-                        let image = UIImage(systemName: "checkmark.circle.fill")
-                        self.signInButton.setTitle(title, for: .normal)
-                        self.signInButton.setImage(image, for: .normal)
-                        self.signInButton.isIndicatingActivity = false
-                        self.signInButton.layoutIfNeeded()
-                    }
-                }
-                self.completionHandler?((account, session, password))
-            }
-            
+        authenticate(emailAddress, password) { [weak self] result in
             DispatchQueue.main.async {
-                self.scrollView.setContentOffset(CGPoint(x: 0, y: -self.view.safeAreaInsets.top), animated: true)
+                guard let self else { return }
+                self.passwordTextField.text = nil
+                switch result {
+                case .failure(let error):
+                    self.submitting = false
+                    self.update()
+                    self.showFailure(error)
+                case .success(let (account, session)):
+                    self.appleIDTextField.text = nil
+                    #if os(tvOS)
+                    self.signInButton.isIndicatingActivity = false
+                    #else
+                    self.signInButton.configuration?.showsActivityIndicator = false
+                    self.signInButton.configuration?.title = NSLocalizedString("Signed In", comment: "")
+                    self.signInButton.configuration?.image = UIImage(systemName: "checkmark.circle.fill")
+                    self.signInButton.configuration?.imagePadding = 6
+                    #endif
+                    self.completionHandler?((account, session, password))
+                }
             }
         }
     }
-    
+
     @IBAction func cancel(_ sender: UIBarButtonItem)
     {
-        self.dismiss(animated: true) { [weak self] in
-            self?.completionHandler?(nil)
-        }
+        guard !submitting else { return }
+        passwordTextField.text = nil
+        appleIDTextField.text = nil
+        let complete = completionHandler
+        dismiss(animated: true) { complete?(nil) }
     }
 }
 
@@ -267,9 +289,7 @@ extension AuthenticationViewController: UITextFieldDelegate
         case self.passwordTextField: self.authenticate()
         default: break
         }
-        
-        self.update()
-        
+
         return false
     }
 
@@ -290,20 +310,17 @@ extension AuthenticationViewController: UITextFieldDelegate
     
     func textFieldDidBeginEditing(_ textField: UITextField)
     {
-        guard UIScreen.main.isExtraCompactHeight else { return }
-        
-        // Position all the controls within visible frame.
-        var contentOffset = self.scrollView.contentOffset
-        contentOffset.y = 44
-        self.scrollView.setContentOffset(contentOffset, animated: true)
+        let field = textField.convert(textField.bounds, to: scrollView)
+        scrollView.scrollRectToVisible(field.insetBy(dx: 0, dy: -12), animated: false)
     }
 }
 
 extension AuthenticationViewController
 {
-    @objc func textFieldDidChangeText(_ notification: Notification)
+    @objc private func textFieldDidChangeText()
     {
-        self.update()
+        failureLabel.isHidden = true
+        update()
     }
 
     #if os(tvOS)
@@ -317,4 +334,38 @@ extension AuthenticationViewController
         self.passwordTextField.becomeFirstResponder()
     }
     #endif
+}
+
+/// Provider errors can contain raw responses or private account identifiers.
+/// Only present recognized failure categories and the next safe action.
+enum OmegaAccountNotice {
+    static func message(for error: Error, loader: Bool) -> String? {
+        let recovery = loader
+            ? "Try again later, or tap Close and choose “Use Standard Verification” in setup."
+            : "Try again later, or tap Close and review “Use Loader Verification” in setup."
+        switch error {
+        case DeveloperPortalError.userCancelled, is CancellationError:
+            return nil
+        case DeveloperPortalError.accountRepairRequired:
+            return "Finish verifying your account with Apple, then sign in again."
+        case DeveloperPortalError.incorrectCredentials:
+            return "Check your password and make sure you’re using the same Apple Account you used to install Omega Store."
+        case DeveloperPortalError.appSpecificPasswordRequired:
+            return "Apple requires an app-specific password for this account."
+        case DeveloperPortalError.incorrectVerificationCode, DeveloperPortalError.invalid2FAResponse:
+            return "Apple couldn’t verify the code. Sign in again and use the latest code."
+        case DeveloperPortalError.tooManyAttempts:
+            return "Apple has paused sign-in after too many attempts. Wait before trying again."
+        case AnisetteKit.AnisetteError.adiError(-45063, _):
+            return "A verification session is still pending. " + recovery
+        case AnisetteKit.AnisetteError.httpError(503, _), SideSign.AnisetteError.badServerResponse(503, _):
+            return "The verification service is temporarily unavailable. " + recovery
+        case is AnisetteKit.AnisetteError, is SideSign.AnisetteError, DeveloperPortalError.invalidAnisetteData:
+            return "Device verification couldn’t finish. " + recovery
+        case is URLError:
+            return "Couldn’t connect. Check your internet connection and try again."
+        default:
+            return "Couldn’t sign in. Check your connection and try again later."
+        }
+    }
 }

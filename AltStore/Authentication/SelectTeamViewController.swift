@@ -13,47 +13,54 @@ final class SelectTeamViewController: UITableViewController
 {
     public var teams: [ALTTeam]?
     public var completionHandler: ((Result<ALTTeam, Swift.Error>)  -> Void)?
-    
-    private var prototypeHeaderFooterView: SettingsHeaderFooterView!
-    
-    #if !os(tvOS)
-    override var preferredStatusBarStyle: UIStatusBarStyle {
-        return .default
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        #if !os(tvOS)
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 60
+        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+            self?.finish(.failure(OperationError.cancelled))
+        })
+        #endif
     }
-    #endif
-    
-    override func numberOfSections(in tableView: UITableView) -> Int {
-        return 1
+
+    private func finish(_ result: Result<ALTTeam, Error>) {
+        // The presenting sign-in flow waits on a single checked continuation.
+        guard let completion = completionHandler else { return }
+        completionHandler = nil
+        tableView.allowsSelection = false
+        navigationItem.rightBarButtonItem?.isEnabled = false
+        completion(result)
     }
-    
+
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return teams?.count ?? 0
+        teams?.count ?? 0
     }
-    
+
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        return self.completionHandler!(.success((self.teams?[indexPath.row])!))
+        guard let teams, teams.indices.contains(indexPath.row) else { return }
+        tableView.deselectRow(at: indexPath, animated: true)
+        finish(.success(teams[indexPath.row]))
     }
-    
+
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "TeamCell", for: indexPath) as! InsetGroupTableViewCell
-
-        cell.accessoryType = .disclosureIndicator
-        cell.textLabel?.text = self.teams?[indexPath.row].name
-        cell.detailTextLabel?.text = self.teams?[indexPath.row].type.localizedDescription
-        if indexPath.row == 0
-        {
-            cell.style = InsetGroupTableViewCell.Style.top
-        } else if indexPath.row == self.tableView(self.tableView, numberOfRowsInSection: indexPath.section) - 1 {
-            cell.style = InsetGroupTableViewCell.Style.bottom
-        } else {
-            cell.style = InsetGroupTableViewCell.Style.middle
-        }
-
+        let cell = tableView.dequeueReusableCell(withIdentifier: "TeamCell", for: indexPath)
+        guard let teams, teams.indices.contains(indexPath.row) else { return cell }
+        let team = teams[indexPath.row]
+        let installed = Bundle.main.bundleIdentifier == "com.omega.store." + team.identifier
+        var content = UIListContentConfiguration.subtitleCell()
+        content.text = team.name
+        content.textProperties.numberOfLines = 0
+        content.secondaryText = installed ? team.type.localizedDescription + " • Used to install Omega Store" : team.type.localizedDescription
+        content.secondaryTextProperties.numberOfLines = 0
+        cell.contentConfiguration = content
+        cell.accessoryType = .none
+        cell.accessibilityTraits.insert(.button)
         return cell
     }
-    
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        "Teams"
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        "Use the same team you used in Omega Loader to keep your apps and updates together."
     }
-    
 }

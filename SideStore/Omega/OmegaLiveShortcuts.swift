@@ -134,3 +134,38 @@ struct OmegaLiveShortcuts {
         } catch { throw Issue.storage }
     }
 }
+
+/// A free-team profile limits active *native* apps. The Store's database covers
+/// only apps it manages. Other installers can reduce the remaining capacity.
+struct OmegaLiveSlots {
+    let limit: Int?
+    private let tracked: [String: Int]
+
+    init(limit: Int?, active: [(String, Int)]) {
+        self.limit = limit.flatMap { $0 > 0 ? $0 : nil }
+        tracked = Dictionary(active.map { ($0.0.lowercased(), max(1, $0.1)) }, uniquingKeysWith: max)
+    }
+
+    var availableUpperBound: Int? {
+        guard let limit, !tracked.isEmpty else { return nil }
+        return tracked.values.reduce(limit) { max(0, $0 - $1) }
+    }
+
+    func alreadyActive(_ identifier: String?) -> Bool {
+        guard let identifier else { return false }
+        return tracked[identifier.lowercased()] != nil
+    }
+
+    func summary(for id: String?) -> String {
+        if alreadyActive(id) {
+            return "Already active. Updating this app normally reuses its slot."
+        }
+        guard let count = availableUpperBound, let limit else {
+            return "A new app uses a native slot on a free account. Availability is unknown."
+        }
+        if count == 0 {
+            return "All \(limit) tracked native slots are in use. Review My Apps before adding another app."
+        }
+        return "Up to \(count) of \(limit) native slots left. Other installers can use slots too."
+    }
+}

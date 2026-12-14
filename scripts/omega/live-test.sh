@@ -24,6 +24,8 @@ for c in "$checkout"/lib/*.c "$checkout"/lib/arm/*.c "$checkout"/lib/x86/*.c; do
 done
 xcrun swiftc -I "$tmp" SideStore/Omega/OmegaLivePackage.swift SideStore/Omega/OmegaLiveShortcuts.swift scripts/omega/live-test.swift "$tmp"/*.o -o "$tmp/suite"
 "$tmp/suite" "$tmp" "$@"
+xcrun swiftc -I "$tmp" SideStore/Omega/OmegaLivePackage.swift SideStore/Omega/OmegaLiveShortcuts.swift scripts/omega/TestLiveSlots.swift "$tmp"/*.o -o "$tmp/slots"
+"$tmp/slots"
 sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
 ios=(-target arm64-apple-ios15.0 -sdk "$sdk")
 xcrun swiftc "${ios[@]}" -module-name SideSign -emit-module -emit-module-path "$tmp/ios/SideSign.swiftmodule" -I "$tmp" \

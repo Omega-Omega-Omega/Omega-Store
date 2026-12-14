@@ -10,11 +10,6 @@ import SwiftUI
 import MinimuxerCommon
 import CryptoKit
 
-private extension Color {
-    static let settingsRowBackground = Color(uiColor: .secondarySystemGroupedBackground)
-    static let settingsDivider = Color(uiColor: .separator)
-}
-
 struct PairingFileDetailView: View {
     let mode: PairingProtocol
     
@@ -77,16 +72,10 @@ struct PairingFileDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                fileInfoSection
-                xmlContentSection
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 32)
+        Form {
+            fileInfoSection
+            xmlContentSection
         }
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .navigationTitle(titleText)
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -105,7 +94,8 @@ struct PairingFileDetailView: View {
                 } else {
                     if !rawContent.isEmpty {
                         SwiftUI.Button {
-                            UIPasteboard.general.string = rawContent
+                            UIPasteboard.general.setItems([["public.utf8-plain-text": rawContent]],
+                                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
                             hasCopiedContent = true
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                                 hasCopiedContent = false
@@ -113,7 +103,7 @@ struct PairingFileDetailView: View {
                         } label: {
                             Image(systemName: hasCopiedContent ? "checkmark" : "doc.on.doc")
                         }
-                        .accessibilityLabel("Copy XML")
+                        .accessibilityLabel(hasCopiedContent ? "Copied" : "Copy XML")
 
                         SwiftUI.Button("Edit") {
                             requestEnterEditMode()
@@ -130,108 +120,63 @@ struct PairingFileDetailView: View {
     }
 
     private var fileInfoSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("FILE INFORMATION")
-                .font(.footnote.weight(.semibold))
-                .foregroundColor(.secondary)
-                .padding(.horizontal, 4)
-
-            VStack(spacing: 0) {
-                metadataRow(label: "File Name", value: fileName)
-                divider
-                metadataRow(label: "Protocol Type", value: mode == .rppairing ? "RPPairing (Tunnel)" : "Lockdown")
-                divider
-                metadataRow(label: "Status", value: isInstalled ? "Installed" : "Not Found", valueColor: isInstalled ? .green : .red)
-                if isInstalled {
-                    divider
-                    metadataRow(label: "File Size", value: ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
-                    if let created = creationDate {
-                        divider
-                        metadataRow(label: "Date Created", value: formatDate(created))
-                    }
-                    if let modified = modificationDate {
-                        divider
-                        metadataRow(label: "Date Modified", value: formatDate(modified))
-                    }
+        Section {
+            metadataRow("File Name", fileName)
+            metadataRow("Protocol", mode == .rppairing ? "Remote Pairing" : "Lockdown")
+            metadataRow("Status", isInstalled ? "Installed" : "Missing")
+            if isInstalled {
+                metadataRow("Size", ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
+                if let created = creationDate {
+                    metadataRow("Created", created.formatted(date: .abbreviated, time: .shortened))
+                }
+                if let modified = modificationDate {
+                    metadataRow("Modified", modified.formatted(date: .abbreviated, time: .shortened))
                 }
             }
-            .background(Color.settingsRowBackground)
-            .cornerRadius(14)
+        } footer: {
+            Text("This file contains private credentials. Copied text stays on this device for up to two minutes.")
         }
     }
 
     private var xmlContentSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(isEditing ? "EDIT RAW XML" : "RAW XML CONTENT")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundColor(.secondary)
-                Spacer()
-                let displayed = isEditing ? editedContent : rawContent
-                if !displayed.isEmpty {
-                    Text("\(displayed.count) bytes")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-            .padding(.horizontal, 4)
-
+        Section {
             if isEditing {
                 TextEditor(text: $editedContent)
-                    .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundColor(.primary)
-                    .background(Color.black.opacity(0.3))
-                    .cornerRadius(12)
+                    .font(.system(.footnote, design: .monospaced))
+                    .disableAutocorrection(true)
+                    .textInputAutocapitalization(.never)
                     .frame(minHeight: 380)
+                    .privacySensitive()
             } else if !rawContent.isEmpty {
-                ScrollView([.horizontal, .vertical]) {
-                    Text(rawContent)
-                        .font(.system(size: 12, weight: .regular, design: .monospaced))
-                        .foregroundColor(.primary)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                DisclosureGroup("View XML") {
+                    ScrollView([.horizontal, .vertical]) {
+                        Text(verbatim: rawContent)
+                            .font(.system(.footnote, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(height: 380)
+                    .privacySensitive()
                 }
-                .background(Color.black.opacity(0.3))
-                .cornerRadius(12)
-                .frame(minHeight: 300, maxHeight: 500)
             } else {
-                Text("No pairing file installed.")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .background(Color.settingsRowBackground)
-                    .cornerRadius(14)
+                Text("No pairing file installed.").foregroundStyle(.secondary)
+            }
+        } header: {
+            Text(isEditing ? "Edit XML" : "Contents")
+        } footer: {
+            let displayed = isEditing ? editedContent : rawContent
+            if !displayed.isEmpty {
+                Text("\(displayed.utf8.count) bytes")
             }
         }
     }
 
-    private func metadataRow(label: String, value: String, valueColor: Color = .white) -> some View {
-        HStack {
-            Text(label)
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-            Spacer()
-            Text(value)
-                .font(.subheadline.weight(.medium))
-                .foregroundColor(valueColor)
+    private func metadataRow(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            Text(value).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 44)
-    }
-
-    private var divider: some View {
-        Rectangle()
-            .fill(Color.settingsDivider)
-            .frame(height: 1)
-            .padding(.leading, 16)
-    }
-
-    private func formatDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        .accessibilityElement(children: .combine)
     }
 
     private func requestEnterEditMode() {
@@ -250,8 +195,8 @@ struct PairingFileDetailView: View {
         }
 
         let alert = UIAlertController(
-            title: NSLocalizedString("Warning", comment: ""),
-            message: NSLocalizedString("Editing manually may corrupt the pairing file. Are you sure you know what you are doing and want to continue?", comment: ""),
+            title: NSLocalizedString("Edit Pairing File?", comment: ""),
+            message: NSLocalizedString("An invalid file can prevent installs and renewals. Continue only if you have a working backup.", comment: ""),
             preferredStyle: .alert
         )
         let contentVC = PairingFileEditAlertViewController()

@@ -18,27 +18,66 @@ enum OmegaLiveContainer {
         show(navigation, from: presenter)
     }
 
-    static func choose(for url: URL, bundleID: String? = nil, sha256: String? = nil,
+    // The app supplies a fresh Core Data snapshot on the main actor for each
+    // presentation. The guest importer itself has no access to account records.
+    static var slotSnapshot: @MainActor () -> OmegaLiveSlots = { OmegaLiveSlots(limit: nil, active: []) }
+    static var showHub: (@MainActor () -> Void)?
+
+    static func nativeSummary(for bundleID: String?) -> String {
+        slotSnapshot().summary(for: bundleID)
+    }
+
+    static func offersGuest(for url: URL, bundleID: String? = nil) -> Bool {
+        bundleID.flatMap(OmegaLivePackage.nativeReason) == nil &&
+            (url.isFileURL || OmegaLivePackage.usable(url))
+    }
+
+    /// Never remember a private source URL, and never automatically share a
+    /// file just because the host returned. Retain one checked copy in this session.
+    fileprivate static let pendingChanged = Notification.Name("OmegaLivePendingChanged")
+    fileprivate private(set) static var pending: OmegaLivePackage.App? {
+        didSet { NotificationCenter.default.post(name: pendingChanged, object: nil) }
+    }
+
+    fileprivate static func discardPending() {
+        if let app = pending { cleanup(app.file) }
+        pending = nil
+    }
+
+    fileprivate static func continueGuest(from presenter: UIViewController) {
+        guard isInstalled, let app = pending else { return }
+        guard FileManager.default.fileExists(atPath: app.file.path) else {
+            pending = nil
+            let alert = UIAlertController(title: "Choose the IPA Again",
+                message: "The temporary copy is no longer available.", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            return show(alert, from: presenter)
+        }
+        reviewGuest(app, from: presenter, publicURL: nil, fromPending: true)
+    }
+
+    static func choose(for url: URL, name: String? = nil, bundleID: String? = nil, sha256: String? = nil,
                        from presenter: UIViewController, onCancel: @escaping () -> Void = {},
                        native: @escaping () -> Void) {
         let choice = OmegaLiveChoice(native: native, cancel: onCancel)
-        guard isInstalled, bundleID.flatMap(OmegaLivePackage.nativeReason) == nil,
-              url.isFileURL || OmegaLivePackage.usable(url) else { return choice.performNative() }
-        let alert = UIAlertController(title: "Where do you want to install?",
-            message: "Install on this device for full iOS features, or send a copy of the IPA to LiveContainer. Apps inside LiveContainer share its access and storage.",
-            preferredStyle: .alert)
-        let install = UIAlertAction(title: "On This Device", style: .default) { [weak presenter] _ in
+        guard offersGuest(for: url, bundleID: bundleID) else { return choice.cancel() }
+        let destination = InstallDestinationController(url: url, name: name, bundleID: bundleID) { [weak presenter] route in
             guard let presenter else { return choice.cancel() }
-            afterDismissal(from: presenter, cancelled: choice.cancel, perform: choice.performNative)
+            switch route {
+            case .cancel: choice.cancel()
+            case .native: choice.performNative()
+            case .guest:
+                prepare(url, id: bundleID, hash: sha256, from: presenter, choice: choice)
+            }
         }
-        alert.addAction(install)
-        alert.preferredAction = install
-        alert.addAction(UIAlertAction(title: "LiveContainer", style: .default) { [weak presenter] _ in
-            guard let presenter else { return choice.cancel() }
-            prepare(url, id: bundleID, hash: sha256, from: presenter, choice: choice)
-        })
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in choice.cancel() })
-        show(alert, from: presenter, cancelled: choice.cancel)
+        let nav = UINavigationController(rootViewController: destination)
+        nav.modalPresentationStyle = .pageSheet
+        if let sheet = nav.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.delegate = destination
+        }
+        show(nav, from: presenter, cancelled: choice.cancel)
     }
 
     fileprivate static func show(_ modal: UIViewController, from presenter: UIViewController,
@@ -91,7 +130,15 @@ enum OmegaLiveContainer {
                             reviewHost(app, from: presenter, install: installHost)
                         } else {
                             choice?.cancel()
-                            reviewGuest(app, from: presenter, publicURL: publicLink ? source : nil)
+                            if isInstalled {
+                                reviewGuest(app, from: presenter, publicURL: publicLink ? source : nil)
+                            } else if let showHub {
+                                discardPending()
+                                pending = app
+                                showHub()
+                            } else {
+                                cleanup(app.file)
+                            }
                         }
                     case .failure(let error):
                         let issue = error as? OmegaLivePackage.Problem
@@ -129,10 +176,10 @@ enum OmegaLiveContainer {
             }
         })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in cleanup(app.file) })
-        show(alert, from: presenter)
+        show(alert, from: presenter, cancelled: { cleanup(app.file) })
     }
 
-    private static func reviewGuest(_ app: OmegaLivePackage.App, from presenter: UIViewController, publicURL: URL?) {
+    private static func reviewGuest(_ app: OmegaLivePackage.App, from presenter: UIViewController, publicURL: URL?, fromPending: Bool = false) {
         if let source = publicURL, let link = OmegaLivePackage.publicHandoff(source) {
             let alert = UIAlertController(title: "Open in LiveContainer?",
                 message: "\(app.name) · \(app.id)\n\n\(source.absoluteString)\n\nLiveContainer will download its own copy. The file on the server may change. Share the checked copy to use the exact IPA reviewed here.",
@@ -148,7 +195,7 @@ enum OmegaLiveContainer {
                 reviewGuest(app, from: presenter, publicURL: nil)
             })
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in cleanup(app.file) })
-            show(alert, from: presenter)
+            show(alert, from: presenter, cancelled: { cleanup(app.file) })
             return
         }
         let alert = UIAlertController(title: "Send \(app.name) to LiveContainer?",
@@ -156,6 +203,7 @@ enum OmegaLiveContainer {
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Share IPA", style: .default) { [weak presenter] _ in
             guard let presenter else { return cleanup(app.file) }
+            if fromPending { pending = nil }
             let share = UIActivityViewController(activityItems: [app.file], applicationActivities: nil)
             share.popoverPresentationController?.sourceView = presenter.view
             share.popoverPresentationController?.sourceRect = CGRect(x: presenter.view.bounds.midX,
@@ -167,10 +215,98 @@ enum OmegaLiveContainer {
                 // through that read, then retire them on the next day's import.
                 if !completed { cleanup(app.file) }
             }
-            show(share, from: presenter)
+            show(share, from: presenter, cancelled: { cleanup(app.file) })
         })
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in cleanup(app.file) })
-        show(alert, from: presenter)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+            if !fromPending { cleanup(app.file) }
+        })
+        show(alert, from: presenter, cancelled: { if !fromPending { cleanup(app.file) } })
+    }
+}
+
+/// A system sheet gives one decision for both an IPA file and a source app.
+/// It never fetches the file, signs an app or checks out a slot on appearance.
+@MainActor
+private final class InstallDestinationController: UITableViewController, UISheetPresentationControllerDelegate {
+    enum Route { case cancel, native, guest }
+    private let source: String
+    private let bundleID: String?
+    private var finish: ((Route) -> Void)?
+    private var host = false
+
+    init(url: URL, name: String?, bundleID: String?, finish: @escaping (Route) -> Void) {
+        self.bundleID = bundleID
+        self.finish = finish
+        if url.isFileURL {
+            source = name ?? url.lastPathComponent
+        } else {
+            // Always show the origin. Query strings can include credentials.
+            var origin = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            origin?.query = nil
+            origin?.fragment = nil
+            source = [name, origin?.string ?? url.host].compactMap { $0 }.joined(separator: " · ")
+        }
+        super.init(style: .insetGrouped)
+    }
+    required init?(coder: NSCoder) { fatalError("Use init(url:name:bundleID:finish:)") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Install App"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+        tableView.cellLayoutMarginsFollowReadableWidth = true
+        tableView.estimatedRowHeight = 96
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: UIApplication.didBecomeActiveNotification, object: nil)
+        refresh()
+    }
+
+    @objc private func refresh() {
+        host = OmegaLiveContainer.isInstalled
+        tableView.reloadData()
+    }
+
+    @objc private func cancel() { select(.cancel) }
+
+    private func select(_ route: Route) {
+        guard let done = finish else { return }
+        finish = nil
+        dismiss(animated: true) { done(route) }
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        let done = finish
+        finish = nil
+        done?(.cancel)
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 2 }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { source }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        "Guest apps can share data. Use a native install for extensions or device services."
+    }
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let native = indexPath.row == 0
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        var row = cell.defaultContentConfiguration()
+        row.image = UIImage(systemName: native ? (traitCollection.userInterfaceIdiom == .pad ? "ipad" : "iphone") : "square.stack.3d.up")
+        row.text = native ? "Install on This Device" : (host ? "Use LiveContainer" : "Set Up LiveContainer")
+        row.secondaryText = native ? OmegaLiveContainer.nativeSummary(for: bundleID) : (host
+            ? "Check this IPA and send it as a guest. No additional native slot."
+            : "Check this IPA first. LiveContainer needs one native slot. Compatible guests use no more.")
+        row.textProperties.numberOfLines = 0
+        row.secondaryTextProperties.numberOfLines = 0
+        row.secondaryTextProperties.color = .secondaryLabel
+        row.textProperties.color = .tintColor
+        row.imageProperties.tintColor = .tintColor
+        cell.accessibilityIdentifier = native ? "omega.destination.native" : "omega.destination.guest"
+        cell.accessibilityTraits.insert(.button)
+        cell.contentConfiguration = row
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        select(indexPath.row == 0 ? .native : .guest)
     }
 }
 
@@ -195,6 +331,7 @@ private final class LiveContainerController: UITableViewController, UIDocumentPi
         pull.addTarget(self, action: #selector(refresh), for: .valueChanged)
         refreshControl = pull
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: OmegaLiveContainer.pendingChanged, object: nil)
         refresh()
     }
 
@@ -211,7 +348,7 @@ private final class LiveContainerController: UITableViewController, UIDocumentPi
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
-        case 0: return installed ? 3 : 1
+        case 0: return (installed ? 3 : 1) + (OmegaLiveContainer.pending == nil ? 0 : 2)
         case 1: return shortcuts.items.count + 1
         default: return 2
         }
@@ -228,9 +365,15 @@ private final class LiveContainerController: UITableViewController, UIDocumentPi
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
-        case 0: return installed
-            ? "Open LiveContainer to finish setup or launch an imported app."
-            : "LiveContainer needs one native app slot. Apps installed with other tools may use slots that Omega Store can’t see."
+        case 0:
+            if OmegaLiveContainer.pending != nil {
+                return installed
+                    ? "Finish setup in LiveContainer, then return here to share your checked copy. The copy is temporary."
+                    : "Install LiveContainer, then return here to continue. Your checked copy is kept for this session."
+            }
+            return installed
+                ? "Each compatible guest uses no extra native slot. LiveContainer needs its own refresh."
+                : "One host slot covers compatible guests. " + OmegaLiveContainer.nativeSummary(for: OmegaLivePackage.hostID)
         case 1: return shortcuts.items.isEmpty
             ? "In LiveContainer, hold an app and choose Add to Home Screen, then Copy Launch URL. Save it here to open the guest directly."
             : "Tap a shortcut to launch its guest. Tap the info button to edit it. Removing a shortcut leaves the guest and its data in LiveContainer."
@@ -245,9 +388,15 @@ private final class LiveContainerController: UITableViewController, UIDocumentPi
         let entry: (String, String, String?)
         switch (indexPath.section, indexPath.row) {
         case (0,0): entry = installed ? ("Open LiveContainer", "arrow.up.forward.app", nil)
-            : ("Get LiveContainer", "arrow.down.circle", "Official nightly release")
-        case (0,1): entry = ("Import IPA from Files", "folder", nil)
-        case (0,2): entry = ("Import Public IPA Link", "link", nil)
+            : ("Get LiveContainer", "arrow.down.circle", "Official nightly release · 1 native slot")
+        case (0,1) where installed: entry = ("Import IPA from Files", "folder", nil)
+        case (0,2) where installed: entry = ("Import Public IPA Link", "link", nil)
+        case (0, let row) where row == (installed ? 3 : 1):
+            entry = (installed ? "Continue Import" : "Ready to Import", "doc.badge.clock", OmegaLiveContainer.pending?.name)
+            cell.accessibilityIdentifier = "omega.live.continue"
+        case (0,_):
+            entry = ("Discard Temporary Copy", "trash", nil)
+            cell.accessibilityIdentifier = "omega.live.discard"
         case (1, let row) where row < shortcuts.items.count:
             entry = (shortcuts.items[row].name, "play.circle", installed ? nil : "LiveContainer required")
             cell.accessoryType = .detailButton
@@ -267,10 +416,15 @@ private final class LiveContainerController: UITableViewController, UIDocumentPi
         content.textProperties.numberOfLines = 0
         content.imageProperties.tintColor = .systemBlue
         content.secondaryTextProperties.color = .secondaryLabel
-        if indexPath.section == 2 {
+        if indexPath.section == 2 || (indexPath.section == 0 && !installed && indexPath.row == 1) {
             cell.selectionStyle = .none
         } else {
-            content.textProperties.color = .systemBlue
+            if cell.accessibilityIdentifier == "omega.live.discard" {
+                content.textProperties.color = .systemRed
+                content.imageProperties.tintColor = .systemRed
+            } else {
+                content.textProperties.color = .tintColor
+            }
             cell.accessibilityTraits.insert(.button)
         }
         cell.contentConfiguration = content
@@ -278,17 +432,17 @@ private final class LiveContainerController: UITableViewController, UIDocumentPi
     }
 
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
-        indexPath.section == 2 ? nil : indexPath
+        indexPath.section == 2 || (indexPath.section == 0 && !installed && indexPath.row == 1) ? nil : indexPath
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         switch (indexPath.section, indexPath.row) {
         case (0,0) where !installed:
-            let alert = UIAlertController(title: "Check for a Free App Slot",
-                message: "Free provisioning allows three active apps on this device. LiveContainer needs one slot. Count apps installed by Xcode and other stores too. If all three slots are in use, cancel and review your apps first.",
+            let alert = UIAlertController(title: "Get LiveContainer?",
+                message: OmegaLiveContainer.nativeSummary(for: OmegaLivePackage.hostID) + "\n\nDownload the official nightly build for review. No app will be installed yet.",
                 preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "Continue", style: .default) { [weak self] _ in
+            alert.addAction(UIAlertAction(title: "Download", style: .default) { [weak self] _ in
                 guard let self else { return }
                 OmegaLiveContainer.prepare(nil, from: self, installHost: self.install)
             })
@@ -298,12 +452,16 @@ private final class LiveContainerController: UITableViewController, UIDocumentPi
             UIApplication.shared.open(OmegaLivePackage.openURL) { [weak self] opened in
                 if !opened { self?.refresh() }
             }
-        case (0,1):
+        case (0,1) where installed:
             let type = UTType(filenameExtension: "ipa") ?? .data
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: true)
             picker.delegate = self
             present(picker, animated: true)
-        case (0,2): enterLink()
+        case (0,2) where installed: enterLink()
+        case (0,3) where installed:
+            OmegaLiveContainer.continueGuest(from: self)
+        case (0,_):
+            OmegaLiveContainer.discardPending()
         case (1, let row) where row < shortcuts.items.count: launch(shortcuts.items[row])
         case (1,_): edit(nil)
         case (3,0): UIApplication.shared.open(OmegaLivePackage.guideURL)

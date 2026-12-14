@@ -8,10 +8,39 @@ enum OmegaRenewPolicy {
     static let threshold: TimeInterval = 3 * 24 * 3600
     static let alertOffsets: [TimeInterval] = [threshold, 24 * 3600, 6 * 3600, 0]
 
+    struct Reminder: Equatable, Sendable {
+        let key: String
+        let date: Date
+        let atExpiration: Bool
+    }
+
+    static var alertKeys: [String] { alertOffsets.map { "\(Int($0 / 3600))h" } }
+
+    static func reminders(expiry: Date, now: Date, enabled: Bool) -> [Reminder] {
+        guard enabled else { return [] }
+        return zip(alertKeys, alertOffsets).compactMap { key, lead in
+            let fire = expiry.addingTimeInterval(-lead)
+            return fire > now ? Reminder(key: key, date: fire, atExpiration: lead == 0) : nil
+        }
+    }
+
+    static func deadline(_ main: Date, extensions: [Date]) -> Date {
+        min(main, extensions.min() ?? main)
+    }
+
+    /// Each active app gets its own retry window. Reopening after one failed app
+    /// refresh must never defer a newly due Store or widget.
+    static func shouldRefresh(_ identifier: String, expiry: Date, now: Date, attempts: [String: Date],
+                              manual: Bool, automated: Bool, includeApps: Bool) -> Bool {
+        if manual { return identifier == base }
+        return automated && (identifier == base || includeApps)
+            && due(expiry: expiry, now: now, previousAttempt: attempts[identifier])
+    }
+
     static func due(expiry: Date, now: Date, previousAttempt: Date?) -> Bool {
         guard expiry > now, expiry.timeIntervalSince(now) <= threshold else { return false }
         guard let previousAttempt, previousAttempt <= now else { return true }
-        return now.timeIntervalSince(previousAttempt) >= (expiry.timeIntervalSince(now) < 6 * 3600 ? 1800 : 3 * 3600)
+        return now.timeIntervalSince(previousAttempt) >= (expiry.timeIntervalSince(now) <= 6 * 3600 ? 1800 : 3 * 3600)
     }
 
     enum Failure: LocalizedError {
@@ -71,32 +100,56 @@ enum OmegaRenewPolicy {
     static func check(in data: Data, current: Version) throws -> Update {
         guard data.count <= 2_000_000, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let apps = root["apps"] as? [[String: Any]] else { throw Failure.feed }
+        if root["identifier"] != nil || root["sourceURL"] != nil {
+            guard root["identifier"] as? String == "com.omega.apps",
+                  root["sourceURL"] as? String == feed.absoluteString else { throw Failure.feed }
+        }
         let matches = apps.filter { $0["bundleIdentifier"] as? String == base }
         // The original Omega Apps catalog published LocSim before Store.
         // A missing or malformed Store version still fails verification.
-        if matches.isEmpty, apps.count == 1,
+        if matches.isEmpty,
            root["identifier"] as? String == "com.omega.apps",
            root["sourceURL"] as? String == feed.absoluteString,
-           apps[0]["bundleIdentifier"] as? String == Payload.locSim.bundleID,
-           let versions = apps[0]["versions"] as? [[String: Any]], let latest = versions.first,
+           let locSim = apps.first(where: { $0["bundleIdentifier"] as? String == Payload.locSim.bundleID }),
+           let versions = locSim["versions"] as? [[String: Any]], let latest = versions.first,
            let name = latest["version"] as? String, !name.isEmpty,
            let digest = latest["sha256"] as? String, validDigest(digest),
            let url = latest["downloadURL"] as? String,
            url.hasPrefix("https://github.com/Omega-Omega-Omega/Omega-LocSim/releases/download/") {
             return .unpublished
         }
-        guard matches.count == 1, let versions = matches[0]["versions"] as? [[String: Any]], let latest = versions.first,
-              let version = latest["version"] as? String, let build = latest["buildVersion"] as? String,
-              let hash = latest["sha256"] as? String, validDigest(hash),
-              let path = latest["downloadURL"] as? String, let url = URL(string: path),
-              validReleaseURL(url), path == url.absoluteString else { throw Failure.feed }
-        let release = Release(version: try Version(version, build: build), checksum: hash.lowercased(), url: url)
+        guard matches.count == 1, let versions = matches[0]["versions"] as? [[String: Any]],
+              !versions.isEmpty else { throw Failure.feed }
+        // Ordering changes in the catalog must not hide a newer build. Reject
+        // conflicting entries for the same version rather than trusting the first.
+        let releases = try versions.map { entry -> Release in
+            guard let version = entry["version"] as? String, let build = entry["buildVersion"] as? String,
+                  let hash = entry["sha256"] as? String, validDigest(hash),
+                  let path = entry["downloadURL"] as? String, let url = URL(string: path),
+                  validReleaseURL(url), path == url.absoluteString else { throw Failure.feed }
+            return Release(version: try Version(version, build: build), checksum: hash.lowercased(), url: url)
+        }.sorted { $0.version > $1.version }
+        guard let release = releases.first,
+              zip(releases, releases.dropFirst()).allSatisfy({ $0.version != $1.version }) else { throw Failure.feed }
         return release.version > current ? .available(release) : .current
     }
 
+    static func validateCandidate(_ candidate: Version, current: Version, published: Version?, edition: String) throws {
+        guard candidate > current,
+              published == nil || (published?.name == candidate.name && published?.build == candidate.build)
+        else { throw Failure.version }
+        guard edition == "public" || (edition == "personal" && published == nil) else { throw Failure.identity }
+    }
+
+    static func replacesPersonalInstaller(hasPersonalInstaller: Bool, currentPersonal: Bool, newPersonal: Bool) -> Bool {
+        hasPersonalInstaller || (currentPersonal && !newPersonal)
+    }
+
     static func validReleaseURL(_ url: URL) -> Bool {
-        let prefix = "https://github.com/Omega-Omega-Omega/Omega-LocSim/releases/download/"
-        guard url.absoluteString.hasPrefix(prefix) else { return false }
+        let prefixes = ["Omega-LocSim", "Omega-Store"].map {
+            "https://github.com/Omega-Omega-Omega/\($0)/releases/download/"
+        }
+        guard let prefix = prefixes.first(where: { url.absoluteString.hasPrefix($0) }) else { return false }
         let parts = url.absoluteString.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2, parts[1] == "Omega-Store.ipa" else { return false }
         return parts.allSatisfy { part in

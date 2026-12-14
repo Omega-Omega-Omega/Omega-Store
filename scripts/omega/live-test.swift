@@ -96,6 +96,39 @@ import SideSign
         print("Guest link validation, uniqueness, persistence, edit, removal and single-shot callback checks passed.")
     }
 
+    // Opt in to the real, unmodified iOS artifact from the UTM project's public release.
+    // Pin the original asset digest rather than trusting a freshly downloaded manifest.
+    // https://github.com/utmapp/UTM/releases/tag/v5.0.9-2
+    static func verifyUTM(_ localFile: URL?, se: Bool) async throws {
+        let name = se ? "UTM-SE" : "UTM-Remote"
+        let link = URL(string: "https://github.com/utmapp/UTM/releases/download/v5.0.9-2/\(name).ipa")!
+        let id = "com.utmapp." + name
+        let hash = se ? "cb640d26b6edf710ef2469c05d88b3a19225ff3a3169fa7a966bd2031fe10330"
+                      : "1b0911ebb7675312518c6e592a9d8d478688f893b5d500125ed2d5d434f69c0b"
+        let guest = try await Package.prepare(source: localFile ?? link, bundleID: id, sha256: hash)
+        defer { Package.cleanup(guest.file) }
+        let size = try guest.file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        precondition(guest.id == id && guest.version == "5.0.9" && size == (se ? 237_418_770 : 37_685_697))
+        precondition(Package.nativeReason(for: id) == nil)
+        precondition(Package.publicHandoff(guest.file) == nil)
+        let handoff = Package.publicHandoff(link)!
+        precondition(URLComponents(url: handoff, resolvingAgainstBaseURL: false)?.queryItems ==
+            [URLQueryItem(name: "url", value: link.absoluteString)])
+        // The Files route must use a separate private copy, even for a previously checked IPA.
+        let copy = try await Package.prepare(source: guest.file)
+        precondition(copy.file != guest.file && copy.id == id && copy.version == guest.version)
+        try reject(.mismatch) { _ = try Package.inspect(copy.file, expectedID: "org.example.other", sha256: hash) }
+        try reject(.mismatch) { _ = try Package.inspect(copy.file, expectedID: id, sha256: String(repeating: "0", count: 64)) }
+        try reject(.release) { _ = try Package.inspect(copy.file, expectedID: id, sha256: hash, host: true) }
+        Package.cleanup(copy.file)
+        precondition(!FileManager.default.fileExists(atPath: copy.file.path))
+        precondition(FileManager.default.fileExists(atPath: guest.file.path))
+        if let localFile { precondition(FileManager.default.fileExists(atPath: localFile.path)) }
+        let mode = localFile == nil ? "public HTTPS" : "local"
+        print("Verified \(name) \(guest.version) \(mode) import, Files copy, handoff, rejection and cleanup.")
+        print("Package passed guest preflight. No signing, registration, installation or launch attempted.")
+    }
+
     @MainActor static func main() async throws {
         try verifyShortcuts()
         let file = try archive()
@@ -152,7 +185,14 @@ import SideSign
             try reject(.release) { _ = try Package.release(Data(wrong.utf8)) }
         }
         print("Guest identity, file retention, compatibility, private data, archive and release checks passed.")
-        if CommandLine.arguments.dropFirst(2).first == "--official-download" {
+        if let flag = CommandLine.arguments.dropFirst(2).first, ["--utm-remote", "--utm-se"].contains(flag) {
+            let args = CommandLine.arguments.dropFirst(3)
+            guard args.count == 1, let source = args.first else {
+                print("Supply an absolute path to the matching IPA or the word download.")
+                exit(2)
+            }
+            try await verifyUTM(source == "download" ? nil : URL(fileURLWithPath: source), se: flag == "--utm-se")
+        } else if CommandLine.arguments.dropFirst(2).first == "--official-download" {
             let host = try await Package.prepare(source: nil)
             defer { Package.cleanup(host.file) }
             print("Downloaded and verified official standalone LiveContainer \(host.version).")

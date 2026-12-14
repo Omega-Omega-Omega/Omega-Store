@@ -134,7 +134,7 @@ class SignInFlowHandler: AnyObject, SignInHandler, AnisetteServerHandler {
 
         case .trustedDevice:
             return try await promptCodeEntry(
-                title: NSLocalizedString("Please enter the 6-digit verification code that was sent to your Apple devices.", comment: ""),
+                title: NSLocalizedString("Enter the six-digit code sent to your Apple devices.", comment: ""),
                 phoneNumbers: [],
                 activePhoneID: "",
                 currentDeliveryMode: nil,
@@ -247,16 +247,20 @@ class SignInFlowHandler: AnyObject, SignInHandler, AnisetteServerHandler {
                                  isTrustedDevice: Bool) async throws -> TwoFactorResponse
     {
         return try await withCheckedThrowingContinuation { continuation in
-            let alertController = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+            let alertController = UIAlertController(title: NSLocalizedString("Verification Code", comment: ""), message: title, preferredStyle: .alert)
             var observer: NSObjectProtocol?
             alertController.addTextField { (textField) in
                 textField.autocorrectionType = .no
                 textField.autocapitalizationType = .none
                 textField.keyboardType = .numberPad
+                textField.textContentType = .oneTimeCode
+                textField.accessibilityLabel = NSLocalizedString("Verification Code", comment: "")
+                textField.accessibilityIdentifier = "omega.verificationCode"
                 
                 observer = NotificationCenter.default.addObserver(forName: UITextField.textDidChangeNotification, object: textField, queue: .main) { (notification) in
                     guard let textField = notification.object as? UITextField else { return }
-                    alertController.actions.first?.isEnabled = (textField.text ?? "").count == 6
+                    let code = textField.text ?? ""
+                    alertController.actions.first?.isEnabled = code.utf8.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) }
                 }
             }
             
@@ -266,6 +270,7 @@ class SignInFlowHandler: AnyObject, SignInHandler, AnisetteServerHandler {
                 }
                 let textField = alertController.textFields?.first
                 let code = textField?.text ?? ""
+                textField?.text = nil
                 continuation.resume(returning: .verificationCode(code))
             }
             submitAction.isEnabled = false

@@ -14,56 +14,39 @@ struct HealthCheckView: View {
     
     var body: some View {
         List {
-            // Section 1: Connection Status Header
             Section {
-                VStack(spacing: 12) {
-                    if let result = viewModel.minimuxerReadyResult {
-                        switch result {
-                        case .success:
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 44))
-                                .foregroundColor(.green)
-                            Text("Omega Store Ready")
-                                .font(.title2)
-                                .fontWeight(.bold)
-                            Text(viewModel.connectionMode == .localVPN
-                                 ? "All requirements met. Local device pairing & VPN tunnel active."
-                                 : "All requirements met. Local device pairing & Remote server connection active."
-                            )
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
-                        case .failure(let err):
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 44))
-                                .foregroundColor(.orange)
-                            Text("Action Required")
-                                .font(.title2)
-                                .fontWeight(.bold)
-                            Text(err.localizedDescription)
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                                .multilineTextAlignment(.center)
+                if let result = viewModel.minimuxerReadyResult {
+                    switch result {
+                    case .success:
+                        Label("Device Connected", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    case .failure(let error):
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Connection Needs Attention", systemImage: "exclamationmark.triangle")
+                                .font(.headline)
+                            Text(recovery(for: error)).font(.subheadline).foregroundStyle(.secondary)
                         }
-                    } else {
-                        ProgressView("Performing Diagnostic Check...")
+                        DisclosureGroup("Error Details") {
+                            Text(error.localizedDescription).font(.footnote)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                } else {
+                    ProgressView("Checking connection…")
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
             }
-            
+
             // Section 2: Core Dependencies
-            Section(header: Text("Core Requirements")) {
+            Section(header: Text("Connection Checks")) {
                 DependencyRow(
-                    title: "Network Connectivity",
-                    subtitle: viewModel.networkSatisfied == nil ? "Unknown" : (viewModel.isWifiSatisfied ? "Wi-Fi Active" : "No Connection"),
+                    title: "Wi-Fi",
+                    subtitle: viewModel.networkSatisfied == nil ? "Unknown" : (viewModel.isWifiSatisfied ? "Connected" : "No Connection"),
                     isSatisfied: viewModel.networkSatisfied
                 )
                 
                 if viewModel.connectionMode == .localVPN {
                     DependencyRow(
-                        title: "VPN Tunnel (utun)",
+                        title: "Local VPN",
                         subtitle: viewModel.vpnSatisfied == nil ? "Unknown" : (viewModel.isUTunAvailable ? "Connected" : "Disconnected"),
                         isSatisfied: viewModel.vpnSatisfied
                     )
@@ -80,94 +63,85 @@ struct HealthCheckView: View {
                 }
                 
                 DependencyRow(
-                    title: "Device Reachability (Ping)",
+                    title: "Device Reachability",
                     subtitle: viewModel.pingSatisfied == nil ? "Unknown" : (viewModel.isPingSuccessful ? "Reachable" : "Unreachable"),
                     isSatisfied: viewModel.pingSatisfied
                 )
                 
                 DependencyRow(
-                    title: "Pairing file",
-                    subtitle: viewModel.isPairingFileVerified ? "Verified" : (viewModel.isPairingFileLoaded ? "Loaded (Connection down)" : "Unverified / Missing"),
+                    title: "Pairing File",
+                    subtitle: viewModel.isPairingFileVerified ? "Verified" : (viewModel.isPairingFileLoaded ? "Loaded, awaiting verification" : "Not loaded"),
                     isSatisfied: viewModel.pairingSatisfied
                 )
             }
             
             // Section 3: JIT Dependencies
-            Section(header: Text("JIT Requirements")) {
+            Section(header: Text("Optional for JIT")) {
                 DependencyRow(
-                    title: "Developer Disk Image (DDI)",
-                    subtitle: viewModel.isDDIMounted ? "Mounted" : "Not Mounted (JIT unavailable)",
+                    title: "Developer Disk Image",
+                    subtitle: viewModel.ddiSatisfied == nil ? "Not checked" : (viewModel.isDDIMounted ? "Mounted" : "Not mounted"),
                     isSatisfied: viewModel.ddiSatisfied,
                     isOptional: true
                 )
             }
             
-            // Section 4: Connection Configuration
-            Section(header: Text("Connection Configuration")) {
-                HStack {
-                    Text("Connection Mode")
-                    Spacer()
-                    Text(viewModel.connectionMode == .localVPN ? "Local VPN" : "Remote Server")
-                        .foregroundColor(.secondary)
+            Section {
+                DisclosureGroup("Connection Details") {
+                    ConfigRow(label: "Mode", value: modeName)
+                    if viewModel.connectionMode == .localVPN {
+                        ConfigRow(label: "Tunnel IP", value: viewModel.tunnelIfaceIp)
+                        ConfigRow(label: "Peer IP", value: viewModel.tunnelPeerIp)
+                        ConfigRow(label: "Override IP", value: viewModel.overrideTunnelPeerIp.isEmpty ? nil : viewModel.overrideTunnelPeerIp)
+                        ConfigRow(label: "Override", value: viewModel.overrideTunnelPeerEffective ? "Active" : "Inactive")
+                    } else if viewModel.connectionMode == .remoteServer {
+                        ConfigRow(label: "Server IP", value: viewModel.remoteServerIp.isEmpty ? nil : viewModel.remoteServerIp)
+                    }
+                    ConfigRow(label: "Protocol", value: viewModel.activeProtocol)
                 }
-                
-                if viewModel.connectionMode == .localVPN {
-                    ConfigRow(label: "Tunnel Iface IP", value: viewModel.tunnelIfaceIp)
-                    ConfigRow(label: "Tunnel Peer IP", value: viewModel.tunnelPeerIp)
-                    ConfigRow(label: "Override Peer IP", value: viewModel.overrideTunnelPeerIp.isEmpty ? nil : viewModel.overrideTunnelPeerIp)
-                    HStack {
-                        Text("Override Status")
-                        Spacer()
-                        Text(viewModel.overrideTunnelPeerEffective ? "Active" : "Inactive")
-                            .foregroundColor(viewModel.overrideTunnelPeerEffective ? .green : .secondary)
-                    }
-                    HStack {
-                        Text("Active Protocol")
-                        Spacer()
-                        Text(viewModel.activeProtocol)
-                            .foregroundColor(.secondary)
-                    }
-                } else {
-                    ConfigRow(label: "Remote Endpoint IP", value: viewModel.remoteServerIp.isEmpty ? nil : viewModel.remoteServerIp)
-                    HStack {
-                        Text("Active Protocol")
-                        Spacer()
-                        Text(viewModel.activeProtocol)
-                            .foregroundColor(.secondary)
-                    }
-                }
-            }
-            
-            // Section 4: All Active Interfaces
-            Section(header: Text("Active Network Interfaces")) {
-                if viewModel.availableInterfaces.isEmpty {
-                    Text("No active interfaces scanned.")
-                        .foregroundColor(.secondary)
-                        .italic()
-                } else {
-                    let vpnInterfaces = viewModel.availableInterfaces.filter { $0.type.isVPN }
-                    let localInterfaces = viewModel.availableInterfaces.filter { !$0.type.isVPN }
-                    
-                    if !vpnInterfaces.isEmpty {
-                        ForEach(vpnInterfaces) { iface in
+                DisclosureGroup("Network Interfaces") {
+                    if viewModel.availableInterfaces.isEmpty {
+                        Text("No interfaces detected.").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(viewModel.availableInterfaces.filter { $0.type.isVPN }) { iface in
                             InterfaceRow(iface: iface)
                         }
-                    }
-                    
-                    if !localInterfaces.isEmpty {
-                        ForEach(localInterfaces) { iface in
+                        ForEach(viewModel.availableInterfaces.filter { !$0.type.isVPN }) { iface in
                             InterfaceRow(iface: iface)
                         }
                     }
                 }
             }
         }
-        .navigationTitle("Health Check")
+        .navigationTitle("Connection Diagnostics")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task {
             await viewModel.observeMetrics()
+        }
+    }
+
+    private var modeName: String {
+        switch viewModel.connectionMode {
+        case .localVPN: return "Local VPN"
+        case .remoteServer: return "Remote Server"
+        default: return "Not configured"
+        }
+    }
+
+    private func recovery(for error: MinimuxerError) -> String {
+        switch error {
+        case .noConnection: return "Connect to Wi-Fi, then return here."
+        case .pairingNotLoaded, .invalidPairing:
+            return "Check Pairing Files in Settings. Import a valid file for this device if needed."
+        case .noVPN, .invalidVPN:
+            return "Connect LocalDevVPN on Wi-Fi. If it’s already on, reconnect and return here."
+        case .notStarted: return "Finish setting up Omega Store, then reopen the app."
+        case .notReachable, .noDevice:
+            return viewModel.connectionMode == .remoteServer
+                ? "Check the remote server address and connection."
+                : "Reconnect the local VPN and check the pairing file for this device."
+        default: return error.localizedDescription
         }
     }
 }
@@ -184,7 +158,7 @@ struct DependencyRow: View {
                 Text(title)
                     .font(.body)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundColor(.secondary)
             }
             Spacer()
@@ -208,101 +182,52 @@ struct DependencyRow: View {
                     .font(.title3)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct ConfigRow: View {
     let label: String
     let value: String?
-    
+
     var body: some View {
-        HStack {
+        VStack(alignment: .leading, spacing: 3) {
             Text(label)
-            Spacer()
-            Text(value ?? "N/A")
-                .foregroundColor(.secondary)
+            Text(value ?? "Unavailable")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct InterfaceRow: View {
     let iface: LocalInterfaceInfo
-    
-    private var hasIPv4: Bool {
-        !iface.subnet.isEmpty && !iface.ip.contains(":")
-    }
-    
-    private var ipv4Host: String {
-        hasIPv4 ? iface.ip : "N/A"
-    }
-    
-    private var ipv4Mask: String {
-        !iface.subnet.isEmpty ? iface.subnet : "N/A"
-    }
-    
-    private var ipv6Address: String {
-        if let v6 = iface.ipv6, !v6.isEmpty {
-            return v6
-        }
-        if iface.ip.contains(":") {
-            return iface.ip
-        }
-        return "N/A"
-    }
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text("Iface:")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .frame(width: 36, alignment: .leading)
-                
-                Text(iface.name)
-                    .fontWeight(.semibold)
-                
-                Text(iface.type.rawValue)
-                    .font(.caption)
-                    .fontWeight(.medium)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(iface.type.isVPN ? Color.blue.opacity(0.15) : Color.gray.opacity(0.15))
-                    .foregroundColor(iface.type.isVPN ? .blue : .primary)
-                    .cornerRadius(4)
-                
-                Spacer()
+            Text("\(iface.name) · \(iface.type.rawValue)").font(.headline)
+            if !iface.ip.isEmpty, !iface.ip.contains(":") {
+                address("IPv4", iface.ip)
             }
-            .padding(.bottom, 2)
-            
-            HStack(alignment: .top, spacing: 8) {
-                Text("IPv4:")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .frame(width: 36, alignment: .leading)
-                
-                Text(ipv4Host)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundColor(hasIPv4 ? .primary : .secondary)
-                
-                if hasIPv4 {
-                    Text("(\(ipv4Mask))")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
+            if !iface.subnet.isEmpty {
+                address("Subnet", iface.subnet)
             }
-            
-            HStack(alignment: .top, spacing: 8) {
-                Text("IPv6:")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .frame(width: 36, alignment: .leading)
-                
-                Text(ipv6Address)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(ipv6Address != "N/A" ? .primary : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let ipv6 = iface.ipv6, !ipv6.isEmpty {
+                address("IPv6", ipv6)
+            } else if iface.ip.contains(":") {
+                address("IPv6", iface.ip)
             }
         }
         .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func address(_ title: String, _ value: String) -> some View {
+        Text("\(title)  \(value)")
+            .font(.system(.footnote, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

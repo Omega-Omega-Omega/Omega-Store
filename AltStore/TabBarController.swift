@@ -8,9 +8,7 @@
 
 @preconcurrency import UIKit
 import SwiftUI
-#if DEBUG && targetEnvironment(simulator)
 import SideSign
-#endif
 
 extension TabBarController
 {
@@ -58,6 +56,18 @@ final class TabBarController: UITabBarController
         sourcesViewController = sources.viewControllers.first as? SourcesViewController
         news = tabs[0]
         library.perform = { [weak self] action in self?.route(action) }
+        OmegaLiveContainer.showHub = { [weak self] in self?.route(.liveContainer) }
+        OmegaLiveContainer.slotSnapshot = {
+            let active = InstalledApp.fetchActiveApps(in: DatabaseManager.shared.viewContext)
+            let defaults = UserDefaults.standard
+            // Only the apps tracked by this Store are visible. Missing records
+            // (e.g. an app signed elsewhere) can reduce the real availability.
+            return OmegaLiveSlots(
+                limit: defaults.isAppLimitDisabled ? nil : defaults.activeAppsLimit,
+                active: active.filter { $0.team?.type != .individual && $0.team?.type != .organization }
+                    .map { ($0.bundleIdentifier, $0.requiredActiveSlots) }
+            )
+        }
         let today = UIHostingController(rootView: OmegaToday(library: library))
         today.title = "Today"
         let account = UIBarButtonItem(image: UIImage(systemName: "person.crop.circle"), primaryAction: UIAction { [weak self] _ in
@@ -132,13 +142,19 @@ final class TabBarController: UITabBarController
             }
             library.reload()
             guard library.paired, library.signedIn else { route(.setup); return }
-            let alert = UIAlertController(title: "Install Omega LocSim?", message:
-                "The bundled " + (OmegaCatalog.personal ? "personal" : "public") + " version " + OmegaCatalog.version +
-                " will use com.omega.locsim. If already installed with this team, the existing app will be updated in place. Omega Store won’t uninstall it or create a second copy.", preferredStyle: .alert)
+            let updating = library.installedVersion != nil
+            let action = updating ? "Update" : "Install"
+            let edition = OmegaCatalog.personal
+                ? "Personal edition • " + OmegaCatalog.version
+                : "Public edition • " + OmegaCatalog.version + "\nRequires a pairing file. Replacing a personal copy removes its built-in pairing tool."
+            let message = edition + "\n\nLocSim needs device services. A copy signed by this team will be updated in place.\n\n"
+                + OmegaLiveContainer.nativeSummary(for: OmegaCatalog.locSimID)
+            let alert = UIAlertController(title: action + " Omega LocSim?", message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-            alert.addAction(UIAlertAction(title: "Install", style: .default) { [weak self] _ in self?.prepareInstall() })
+            alert.addAction(UIAlertAction(title: action, style: .default) { [weak self] _ in self?.prepareInstall() })
             present(alert, animated: true)
         case .setup:
+            guard presentedViewController == nil else { return }
             let setup = UIHostingController(rootView: OnboardingView(onFinish: { [weak self] in
                 self?.dismiss(animated: true) { self?.library.reload() }
             }, onInstallLocSim: { [weak self] in
@@ -148,7 +164,15 @@ final class TabBarController: UITabBarController
             present(setup, animated: true)
         case .renewal:
             guard presentedViewController == nil else { return }
-            let settings = UIHostingController(rootView: NavigationView { OmegaRenewalSettings() }.navigationViewStyle(.stack))
+            let settings = UIHostingController(rootView: NavigationView {
+                OmegaRenewalSettings().toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        SwiftUI.Button("Done") { [weak self] in
+                            self?.dismiss(animated: true) { self?.library.reload() }
+                        }
+                    }
+                }
+            }.navigationViewStyle(.stack))
             settings.sheetPresentationController?.prefersGrabberVisible = true
             present(settings, animated: true) {
                 OmegaRenewal.shared.pendingReview = false

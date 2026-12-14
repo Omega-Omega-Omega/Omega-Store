@@ -34,7 +34,11 @@ In **Settings → Renewal & Updates**, automatic renewal is on by default unless
 
 ## Installing IPAs
 
-**Today → LiveContainer** can fetch and verify the standalone [official nightly](https://github.com/LiveContainer/LiveContainer/releases/tag/nightly). It uses a native app slot. Complete the host’s own setup before importing guests. Import compatible IPAs from Files, a public link, or an app source. To launch an imported guest directly from the Store, copy the launch URL from LiveContainer’s Add to Home Screen menu and add a shortcut in Omega Store. See the [integration notes](LIVECONTAINER-NOTICE) for host setup, guest storage and compatibility. LocSim stays native because it uses device services. Installing a guest does not confer new iOS entitlements.
+Choose **Install on This Device** for a native app or **Use LiveContainer** for a compatible guest. The install sheet estimates the maximum remaining native slots using apps the Store can see. Another installer may already have used some of them. Updates to an existing app reuse its slot. The Store shows no numerical estimate when it cannot determine a limit.
+
+If LiveContainer is missing, choose **Set Up LiveContainer**. After the guest passes inspection, one temporary copy can wait in **Today → LiveContainer** while you install the host. Return and choose **Continue Import** or discard it. The standalone host needs one native slot. Additional compatible guests use storage without requiring their own native slots.
+
+**Today → LiveContainer** can fetch and verify the standalone [official nightly](https://github.com/LiveContainer/LiveContainer/releases/tag/nightly). Complete the host’s own setup before importing guests. Import compatible IPAs from Files, a public link, or an app source. To launch an imported guest directly from the Store, copy the launch URL from LiveContainer’s Add to Home Screen menu and add a shortcut in Omega Store. See the [integration notes](LIVECONTAINER-NOTICE) for host setup, guest storage and compatibility. LocSim stays native because it uses device services. Installing a guest does not confer new iOS entitlements.
 
 **Settings → App Signing & Entitlements** shows possible team capabilities and the embedded Store profile’s permissions. For ordinary IPAs the signer checks each target independently, retaining supported requested claims within that target’s profile. Profiles may differ across extensions. If an extension’s ID is outside the main profile, choose separate profiles. See [Apple’s explanation of profile entitlements](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles).
 
@@ -71,6 +75,8 @@ python3 scripts/omega/test-certificate-export.py
 python3 scripts/omega/verify_package.py ../Omega-Store.ipa
 ./scripts/omega/test-ui.sh YOUR_SIMULATOR_UDID
 ```
+
+Use `bash scripts/omega/test-renewal-cycle.sh` for a simulated seven-day schedule. Use `bash scripts/omega/test-update-simulator.sh SIMULATOR_UUID /path/to/Omega-Store.ipa` with a lower-numbered Debug build on a disposable simulator to review a newer build and cancel. The adjacent SHA-256 file is required.
 
 The tests cover synthetic pairing records, store and widget signing boundaries, the refresh cache, catalog corruption, link parsing, and simulator navigation. To test source preview use `omegastore://source?url=<percent-encoded HTTPS URL>`. For a file prompt use `omegastore://install?url=<percent-encoded HTTPS URL>`. Link-based installs require confirmation even when routine confirmations are off. Links cannot request pairing files or signing credentials.
 

@@ -30,6 +30,11 @@ struct OmegaRenewPackage: AppProtocol, Identifiable, Sendable {
     let personal: Bool
     let capabilities: [String]
 
+    var replacesPersonalInstaller: Bool {
+        Rules.replacesPersonalInstaller(hasPersonalInstaller: OmegaSignedLocSim.available,
+                                        currentPersonal: OmegaCatalog.personal, newPersonal: personal)
+    }
+
     static func current() throws -> Rules.Version {
         let info = Bundle.main.infoDictionary
         return try Rules.Version(info?["CFBundleShortVersionString"] as? String ?? "",
@@ -40,6 +45,8 @@ struct OmegaRenewPackage: AppProtocol, Identifiable, Sendable {
         let isFeed = url == Rules.feed
         guard isFeed || Rules.validReleaseURL(url) else { throw Rules.Failure.feed }
         let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 30
@@ -47,8 +54,10 @@ struct OmegaRenewPackage: AppProtocol, Identifiable, Sendable {
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
         let (file, response) = try await session.download(for: URLRequest(url: url), delegate: OmegaReleaseRedirects())
+        let maximum = isFeed ? 2_000_000 : 300_000_000
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, let final = http.url,
-              final == url || (!isFeed && Rules.validAssetRedirect(final)) else {
+              let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              (1...maximum).contains(size), final == url || (!isFeed && Rules.validAssetRedirect(final)) else {
             try? FileManager.default.removeItem(at: file)
             throw Rules.Failure.feed
         }
@@ -88,13 +97,8 @@ struct OmegaRenewPackage: AppProtocol, Identifiable, Sendable {
             defer { try? fm.removeItem(at: preview) }
             let app = try inspect(copy, digest: checksum, into: preview)
             let version = try Rules.Version(app.version, build: app.buildVersion)
-            guard published == nil || (published?.name == version.name && published?.build == version.build) else {
-                throw Rules.Failure.version
-            }
             let edition = try String(contentsOf: app.fileURL.appendingPathComponent("LocSim.edition"), encoding: .utf8)
-            guard ["personal", "public"].contains(edition), published == nil || edition == "public" else {
-                throw Rules.Failure.identity
-            }
+            try Rules.validateCandidate(version, current: current(), published: published, edition: edition)
             let keys = Set(app.allAppBundles.flatMap { $0.entitlements.keys })
             return Self(file: copy, digest: checksum.lowercased(), version: version, official: published != nil,
                         personal: edition == "personal", capabilities: keys.sorted())
@@ -147,6 +151,7 @@ struct OmegaRenewPackage: AppProtocol, Identifiable, Sendable {
               widget.infoPlist["CFBundleExecutable"] as? String == "AltWidgetExtension",
               widget.version == app.version, widget.buildVersion == app.buildVersion else { throw Rules.Failure.identity }
         guard ProcessInfo.processInfo.isOperatingSystemAtLeast(app.minimumiOSVersion),
+              ProcessInfo.processInfo.isOperatingSystemAtLeast(widget.minimumiOSVersion),
               try Rules.Version(app.version, build: app.buildVersion) > current() else { throw Rules.Failure.version }
         try Rules.verifyEntitlements(app.entitlements, widget: false)
         try Rules.verifyEntitlements(widget.entitlements, widget: true)

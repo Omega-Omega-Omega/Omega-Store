@@ -31,125 +31,125 @@ struct OnboardingView: View {
     private let vpn = URL(string: "localdevvpn://enable?scheme=omegastore")!
     private let download = URL(string: "https://apps.apple.com/app/localdevvpn/id6755608044")!
 
+    private var busy: Bool { signingIn || checking || refreshing }
+
     var body: some View {
         NavigationView {
             List {
                 Section {
-                    VStack(spacing: 12) {
-                        Image("OmegaBadge").resizable().frame(width: 78,height: 78)
-                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).accessibilityHidden(true)
-                        Text("Set up Omega Store").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Text("Install and refresh apps on this device. Use the Apple Account that signed this copy of Omega Store.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                }
-                if signingIdentity && account {
-                    Label("Ready to Sign", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
-                }
-                Section {
-                    status("Device pairing", verified ? "Device connection verified" : paired ? "Pairing file found" : "No pairing file found", paired)
-                    SwiftUI.Button(paired ? "Replace Pairing File…" : "Import Pairing File…") {
-                        if paired { replacing = true } else { importing = true }
-                    }.accessibilityIdentifier("omega.pair")
+                    status("Device pairing", paired ? "Pairing file found" : "Pair with this device first", paired)
                     if !paired {
+                        SwiftUI.Button("Import Pairing File…") { importing = true }
+                            .accessibilityIdentifier("omega.pair")
                         NavigationLink("Wireless Pairing") { WirelessPairView() }
                     }
-                } footer: {
-                    Text(paired ? "Keep this file private. Check the connection below to verify it." : "Omega Loader copies your pairing file during installation. You can also import a saved file or try wireless pairing, then import the resulting file from Files.")
-                }
-                Section {
-                    status("Local VPN", verified ? "Device services available" : tunnel ? "Tunnel detected" : "Connect on Wi-Fi", tunnel || verified)
-                    if verified {
-                        Text("Keep the local VPN on during installs and refreshes.").foregroundStyle(.secondary)
-                    } else if hasVPN {
-                        SwiftUI.Button("Connect LocalDevVPN") {
-                            UIApplication.shared.open(vpn, options: [:]) { opened in
-                                if !opened { problem = "Open LocalDevVPN and turn on the tunnel, then return here." }
+                    status("Local VPN", tunnel && !verified ? (probing || checking ? "Checking device services" : "VPN detected. Verify the connection.") :
+                        (verified ? "Device connection verified" : "Connect on Wi-Fi"), verified)
+                    if !verified {
+                        if hasVPN {
+                            SwiftUI.Button("Connect LocalDevVPN") {
+                                UIApplication.shared.open(vpn, options: [:]) { opened in
+                                    if !opened { problem = "Turn on LocalDevVPN, then return to Omega Store." }
+                                }
                             }
+                        } else {
+                            Link("Get LocalDevVPN", destination: download)
                         }
-                    } else {
-                        Link("Get LocalDevVPN", destination: download)
+                        if paired {
+                            SwiftUI.Button { verify() } label: {
+                                if checking || probing { ProgressView("Checking Connection…") }
+                                else { Text("Check Connection") }
+                            }.disabled(busy || probing).accessibilityIdentifier("omega.verify")
+                        }
                     }
-                } footer: {
-                    Text("The local VPN lets Omega Store reach device services. Return here after turning it on.")
+                } header: { Text("Connection") } footer: {
+                    Text(paired ? "Keep the local VPN on for installs and renewals." :
+                        "Omega Loader usually supplies the pairing file. If it’s missing, import your saved copy or pair wirelessly.")
                 }
+
                 Section {
-                    status("Apple Account", account ? "Signed in" : "Required for signing", account)
+                    status("Apple Account", account ? "Signed in" : "Use the account you used in Omega Loader", account)
                     if !account {
-                        if preparingAccount { ProgressView("Checking verification service…") }
-                        if let preparationResult { Text(preparationResult).font(.footnote).foregroundStyle(.secondary) }
                         SwiftUI.Button { signIn() } label: {
                             if signingIn { ProgressView("Signing In…") } else { Text("Sign In") }
-                        }.disabled(signingIn || checking || refreshing || probing || preparingAccount)
+                        }.disabled(busy || probing || preparingAccount)
                         .accessibilityIdentifier("omega.signin")
-                    }
-                    if account && !signingIdentity {
-                        Text("Your Store can renew its profile. For new apps, reuse your development certificate or check the team for a signing key.").font(.footnote).foregroundStyle(.secondary)
+                    } else if signingIdentity {
+                        status("App Signing", "Ready to Sign", true)
+                    } else {
+                        Text("Add a signing key to install new apps and Store updates. You can still renew Omega Store.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        SwiftUI.Button("Set Up Signing") { setUpSigning() }.disabled(busy)
                         OmegaImportIdentityButton {
                             reload()
                             saveCheck("signing")
                             if paired { verify(automatic: true) }
-                        }.disabled(signingIn || refreshing)
-                        SwiftUI.Button("Set Up Signing") { setUpSigning() }.disabled(signingIn || refreshing)
+                        }.disabled(busy)
+                    }
+                    if preparingAccount { ProgressView("Checking verification…") }
+                    if let preparationResult {
+                        Text(preparationResult).font(.footnote).foregroundStyle(.secondary)
                     }
                     if useLoader {
                         Label(OmegaVerification.host, systemImage: "network").font(.footnote)
                         SwiftUI.Button("Use Standard Verification") {
                             useLoader = false
                             preparationResult = nil
-                        }.disabled(preparingAccount || signingIn || refreshing)
-                    } else {
+                        }.disabled(preparingAccount || busy)
+                    } else if !account {
                         SwiftUI.Button("Use Loader Verification…") { askingService = true }
-                            .disabled(preparingAccount || signingIn || refreshing)
-                        NavigationLink("Anisette Servers") { AnisetteServersView() }
+                            .disabled(preparingAccount || busy)
                     }
-                } footer: {
-                    Text(useLoader
-                         ? "This service handles verification data for sign-in and refresh. Only Apple receives the Apple Account sign-in request."
-                         : "If local verification fails, try the service used by Omega Loader.")
+                } header: { Text("Account & Signing") } footer: {
+                    if useLoader {
+                        Text("Loader verification handles sign-in and refresh data. Only Apple receives your Apple Account request.")
+                    } else if !account {
+                        Text("If sign-in fails during verification, try Loader verification.")
+                    }
+                }
+
+                if verified && account {
+                    Section {
+                        if let freshUntil {
+                            status("Omega Store refreshed", "Expires " + freshUntil.formatted(date: .abbreviated, time: .shortened), true)
+                            if let onInstallLocSim, signingIdentity || OmegaSignedLocSim.available {
+                                SwiftUI.Button("Install Omega LocSim", action: onInstallLocSim)
+                            }
+                        } else {
+                            SwiftUI.Button { refreshStore() } label: {
+                                if refreshing { ProgressView("Refreshing…") } else { Text("Refresh Omega Store").font(.headline) }
+                            }.disabled(busy || probing).accessibilityIdentifier("omega.renew")
+                        }
+                    } footer: {
+                        if freshUntil == nil {
+                            Text("Disconnect the Mac and refresh once to check renewal on this device.")
+                        }
+                    }
                 }
                 Section {
-                    if let freshUntil {
-                        Label("Omega Store refreshed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                        Text("Expires " + freshUntil.formatted(date: .abbreviated, time: .shortened))
-                        if let onInstallLocSim, signingIdentity || OmegaSignedLocSim.available, verified, account {
-                            SwiftUI.Button("Install Omega LocSim", action: onInstallLocSim)
-                        }
-                    } else if verified && account {
-                        SwiftUI.Button { refreshStore() } label: {
-                            HStack {
-                                Spacer()
-                                if refreshing { ProgressView().padding(.trailing, 6) }
-                                Text(refreshing ? "Refreshing…" : "Refresh Omega Store").font(.headline)
-                                Spacer()
-                            }
-                        }.disabled(refreshing).accessibilityIdentifier("omega.renew")
-                    } else {
-                        SwiftUI.Button { verify() } label: {
-                            HStack {
-                                Spacer()
-                                if checking || probing { ProgressView().padding(.trailing, 6) }
-                                Text(checking || probing ? "Checking…" : "Check Connection").font(.headline)
-                                Spacer()
-                            }
-                        }.disabled(checking || probing || !paired || signingIn).accessibilityIdentifier("omega.verify")
-                        if verified {
-                            Label("Device connection verified", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                        }
-                    }
                     NavigationLink("Connection Diagnostics") { HealthCheckView() }
-                } footer: {
-                    Text("After signing in, disconnect the Mac and refresh Omega Store here. Use Refresh All in My Apps before your apps expire.")
-                }
+                    if paired {
+                        SwiftUI.Button("Replace Pairing File…") { replacing = true }
+                            .accessibilityIdentifier("omega.pair")
+                    }
+                    if !useLoader {
+                        if account {
+                            SwiftUI.Button("Use Loader Verification…") { askingService = true }
+                                .disabled(preparingAccount || busy)
+                        }
+                        NavigationLink("Anisette Servers") { AnisetteServersView() }
+                    }
+                } header: { Text("Troubleshooting") }
             }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Set up Omega Store")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     SwiftUI.Button("Done") {
                         UserDefaults.standard.hasCompletedOnboarding = true
                         if let onFinish { onFinish() } else { dismiss() }
-                    }.disabled(checking || signingIn || refreshing)
+                    }.disabled(busy || preparingAccount)
                 }
             }
             .onAppear {
@@ -215,7 +215,7 @@ struct OnboardingView: View {
             } message: { Text(problem ?? "") }
         }
         .navigationViewStyle(.stack)
-        .interactiveDismissDisabled(signingIn || checking || refreshing)
+        .interactiveDismissDisabled(busy || preparingAccount)
     }
 
     private func status(_ title: String, _ subtitle: String, _ complete: Bool) -> some View {
@@ -232,6 +232,7 @@ struct OnboardingView: View {
     private func reload() {
         paired = PairingFileManager.shared.hasPairingFile()
         account = AuthManager.shared.isAuthenticated
+        if !paired || !account { freshUntil = nil }
         signingIdentity = OmegaSigningView.ready
         hasVPN = UIApplication.shared.canOpenURL(vpn)
         tunnel = Minimuxer.shared.network.activeInterfaces.contains { $0.name.lowercased().hasPrefix("utun") && $0.ip.hasPrefix("10.7.") }

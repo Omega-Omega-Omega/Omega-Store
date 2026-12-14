@@ -2,6 +2,16 @@
 
 LiveContainer is an independent project distributed under the [GNU Affero General Public License v3](https://github.com/LiveContainer/LiveContainer/blob/main/LICENSE). Its [source](https://github.com/LiveContainer/LiveContainer) and [setup instructions](https://livecontainer.github.io/docs/installation) are maintained by the LiveContainer project. Omega Store includes its own integration code. The Store package contains no LiveContainer executable or source.
 
+## Choose an installation method
+
+Open a local IPA, enter an HTTPS link, or choose Get on a compatible source app. The **Install App** sheet shows the source and asks for one decision. Dismissing the sheet cancels. Opening it never downloads the IPA, signs an app or reserves a slot. The sheet still appears when extra install confirmations are off because it chooses the destination.
+
+- **Install on This Device** keeps an app native, including its own icon and supported device features. The Store reports an upper bound based on the configured account limit and managed active apps. Apps installed by other tools can reduce the remaining count. If the limit or managed list is unknown, the Store says so. App IDs and native slots are counted separately.
+- **Use LiveContainer** inspects the guest before offering a checked file through iOS sharing. An existing LiveContainer host can run compatible guests without a separate native slot for each one. The Store never routes an incompatible guest to native signing without a new selection.
+- **Set Up LiveContainer** appears when the host is missing. Choosing it checks that the selected IPA can be offered as a guest before asking you to install the host. A single temporary copy waits in **Today → LiveContainer**. After installing and setting up the host, return to that screen and tap **Continue Import**. A new setup request replaces the previous temporary copy. You can discard it at any time. If iOS terminates the Store or clears temporary storage, select the original IPA again.
+
+The chooser checks the host's URL scheme. That can identify an available handler, but does not confirm the handler's signing state, setup, or ability to run a particular guest. Existing native app updates and known native-only packages stay on the native route. Native-only compatibility findings during metadata inspection offer a way back to the native installer for imports initiated from the Store.
+
 ## Installation and boundaries
 
 **Get LiveContainer** fetches the standalone IPA only when requested. The [stable release page](https://github.com/LiveContainer/LiveContainer/releases/tag/3.8.0) marked that release outdated on December 14, 2026, so this integration uses the [official nightly channel](https://github.com/LiveContainer/LiveContainer/releases/tag/nightly). Nightly builds can change. Omega Store matches the exact release asset, file size and SHA-256 from GitHub, checks the app identifier and URL scheme, then asks before passing the file to its native installer. These checks establish consistency with the published asset, without independently auditing the app or guaranteeing compatibility.
@@ -28,7 +38,7 @@ Use only apps you trust. Guest apps can share access to LiveContainer data. The 
 
 ## Verification
 
-Run these from the Omega Store checkout after resolving the project’s dependencies. The tests compile the actual SideSign archive reader in isolation and typecheck the iOS UI. No account or device is needed.
+Run these from the Omega Store checkout after resolving the project’s dependencies. The tests compile the actual SideSign archive reader in isolation, check the slot estimates and typecheck the iOS UI. No account or device is needed.
 
 ~~~sh
 OMEGA_DERIVED_DATA="$PWD/build/OmegaDerivedData" ./scripts/omega/live-test.sh

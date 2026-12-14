@@ -103,14 +103,16 @@ public final class PairingFileManagementViewModel: ObservableObject {
                 activeAlert = .importError("Failed to import pairing file: \(error.localizedDescription)")
             }
         case .failure(let error):
+            targetImportMode = nil
+            guard (error as? CocoaError)?.code != .userCancelled else { return }
             activeAlert = .importError(error.localizedDescription)
         }
     }
 
     public func confirmProtocolMismatch(url: URL, newProtocol: PairingProtocol) {
         do {
-            PairingFileManager.shared.preferredProtocol = newProtocol
             try PairingFileManager.shared.importPairingFile(from: url, preferred: newProtocol)
+            PairingFileManager.shared.preferredProtocol = newProtocol
             targetImportMode = nil
             refresh()
         } catch {

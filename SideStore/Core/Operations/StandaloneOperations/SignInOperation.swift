@@ -136,7 +136,7 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
                 self.requiresPostAuthFlow = true
                 return (account, session)
             } catch {
-                self.debugLog("[SignInOperation] authenticationLoop: Attempt failed with error: \(error)")
+                self.debugLog("[SignInOperation] authenticationLoop: Authentication failed")
                 await handler.handleSignInResult(.failure(error))
             }
         }
