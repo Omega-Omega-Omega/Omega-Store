@@ -56,6 +56,9 @@ final class TabBarController: UITabBarController
         sourcesViewController = sources.viewControllers.first as? SourcesViewController
         news = tabs[0]
         library.perform = { [weak self] action in self?.route(action) }
+        if let myApps = (tabs[3] as? UINavigationController)?.viewControllers.first as? MyAppsViewController {
+            myApps.omegaSetup = { [weak self] in self?.route(.setup) }
+        }
         OmegaLiveContainer.showHub = { [weak self] in self?.route(.liveContainer) }
         OmegaLiveContainer.slotSnapshot = {
             let active = InstalledApp.fetchActiveApps(in: DatabaseManager.shared.viewContext)

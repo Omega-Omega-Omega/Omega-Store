@@ -214,6 +214,12 @@ final class OmegaCheck: XCTestCase {
                 let entry = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Omega Apps")).firstMatch
                 XCTAssertTrue(entry.waitForExistence(timeout: 5))
             }
+            if title == "My Apps" {
+                tap(app.buttons["omega.connection"])
+                XCTAssertTrue(app.navigationBars["Set up Omega Store"].waitForExistence(timeout: 5))
+                tap(app.buttons["Done"])
+                XCTAssertTrue(app.navigationBars["Set up Omega Store"].waitForNonExistence(timeout: 5))
+            }
             if title == "Settings" {
                 tap(app.buttons["Renewal & Updates"])
                 XCTAssertTrue(app.switches["Renew Automatically"].waitForExistence(timeout: 5))
